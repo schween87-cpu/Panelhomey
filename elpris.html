@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elpris idag</title>
+<style>
+:root{--bg:#14161a;--fg:#e8eaed;--muted:#9aa0a6}
+body.ljus{--bg:#ffffff;--fg:#1c1e21;--muted:#5f6368}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
+.wrap{box-sizing:border-box;height:100%;padding:10px 14px 8px;display:flex;flex-direction:column;gap:6px}
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.lbl{font-size:13px;color:var(--muted)}
+.now{font-size:34px;font-weight:600;line-height:1.05;font-variant-numeric:tabular-nums}
+.now small{font-size:15px;font-weight:400;color:var(--muted)}
+.stats{display:flex;gap:16px;font-size:13px;color:var(--muted)}
+.stats b{display:block;color:var(--fg);font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.charts{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px}
+.chart{flex:1;min-height:0;position:relative}
+.chart svg{position:absolute;left:0;top:0;width:100%;height:100%}
+.foot{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot a{color:inherit}
+.msg{color:var(--muted);font-size:14px;padding:8px 0}
+@media (max-height:300px){.wrap{padding:6px 10px 5px;gap:3px}.now{font-size:24px}.now small{font-size:13px}.stats{gap:12px;font-size:12px}.stats b{font-size:14px}.stats span{display:none}}
+@media (max-width:430px){.stats{display:none}}
+@media (max-height:170px){.foot{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="lbl" id="nowlbl">Elpris nu</div>
+      <div class="now"><span id="now">–</span> <small>kr/kWh</small></div>
+    </div>
+    <div class="stats">
+      <div>Lägst<b id="min">–</b><span id="minh"></span></div>
+      <div>Högst<b id="max">–</b><span id="maxh"></span></div>
+      <div>Snitt<b id="avg">–</b>&nbsp;</div>
+    </div>
+  </div>
+  <div class="charts" id="charts"><div class="msg">Hämtar priser…</div></div>
+  <div class="foot" id="foot"></div>
+</div>
+<script>
+/*
+  Elpris idag: staplar per timme för valt elområde.
+  Inställningar i adressen (öre per kWh anges exklusive moms):
+    ?omrade=SE4   elområde SE1 till SE4
+    &paslag=13.1  elhandlarens påslag
+    &skatt=36     energiskatt
+    &nat=0        nätbolagets överföringsavgift
+    &moms=25      moms i procent
+    &imorgon=0    visa inte morgondagen
+    &tema=ljus    ljust tema (mörkt är standard)
+  Pris per timme = (spotpris + påslag + skatt + nät) x (1 + moms).
+  Spotpriser hämtas från elprisetjustnu.se.
+*/
+(function(){
+  var q = new URLSearchParams(location.search);
+  function num(k, d){ var v = parseFloat(String(q.get(k) || '').replace(',', '.')); return isFinite(v) ? v : d; }
+  var CFG = {
+    omrade: (q.get('omrade') || 'SE4').toUpperCase(),
+    paslag: num('paslag', 13.1),
+    skatt: num('skatt', 36),
+    nat: num('nat', 0),
+    moms: num('moms', 25),
+    imorgon: q.get('imorgon') !== '0'
+  };
+  var ljus = q.get('tema') === 'ljus';
+  if (ljus) document.body.className = 'ljus';
+  var PAL = ljus
+    ? {fg:'#1c1e21', muted:'#5f6368', grid:'#e3e5e8', low:'#1e9a61', mid:'#c98a12', high:'#d04a35', now:'#1c1e21'}
+    : {fg:'#e8eaed', muted:'#9aa0a6', grid:'#2b3038', low:'#3fb47a', mid:'#e0a93b', high:'#e5634d', now:'#ffffff'};
+  var DAGAR = ['sön','mån','tis','ons','tors','fre','lör'];
+  var MAN = ['jan','feb','mar','apr','maj','jun','jul','aug','sep','okt','nov','dec'];
+  var S = {today: null, tomorrow: null, day: '', err: false};
+
+  function p2(n){ return ('0' + n).slice(-2); }
+  function key(d){ return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+  function fmt(v){ return v.toFixed(2).replace('.', ','); }
+  function url(d){
+    return 'https://www.elprisetjustnu.se/api/v1/prices/' + d.getFullYear() + '/' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '_' + CFG.omrade + '.json';
+  }
+  function total(spotKr){ return (spotKr * 100 + CFG.paslag + CFG.skatt + CFG.nat) * (1 + CFG.moms / 100) / 100; }
+
+  // Kvarts- eller timvärden in, ett medelvärde per timme ut.
+  function hourly(rows){
+    var map = {}, order = [];
+    (rows || []).forEach(function(r){
+      var t = new Date(r.time_start), s = Number(r.SEK_per_kWh);
+      if (isNaN(t.getTime()) || !isFinite(s)) return;
+      var k = key(t) + '-' + t.getHours() + '-' + t.getTimezoneOffset();
+      if (!map[k]) { map[k] = {ms: t.getTime() - t.getMinutes() * 60000 - t.getSeconds() * 1000, hour: t.getHours(), sum: 0, n: 0}; order.push(k); }
+      map[k].sum += s; map[k].n++;
+    });
+    return order.map(function(k){ var o = map[k]; return {ms: o.ms, hour: o.hour, v: total(o.sum / o.n)}; });
+  }
+  function fetchDay(d){
+    return fetch(url(d), {cache: 'no-store'}).then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(hourly);
+  }
+  function load(){
+    var now = new Date();
+    var d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var d1 = new Date(d0.getTime()); d1.setDate(d1.getDate() + 1);
+    fetchDay(d0).then(function(a){
+      if (!a.length) throw new Error('tomt svar');
+      S.today = a; S.day = key(d0); S.err = false; render();
+    }).catch(function(){ S.err = true; render(); });
+    if (CFG.imorgon && now.getHours() >= 13) {
+      fetchDay(d1).then(function(a){ S.tomorrow = a.length ? a : null; render(); }).catch(function(){ S.tomorrow = null; render(); });
+    }
+  }
+
+  function level(v, lo, hi){
+    var r = hi - lo;
+    if (r < 0.1) return 'mid';
+    if (v <= lo + r / 3) return 'low';
+    if (v >= lo + 2 * r / 3) return 'high';
+    return 'mid';
+  }
+  function stats(a){
+    var lo = a[0], hi = a[0], sum = 0;
+    a.forEach(function(x){ if (x.v < lo.v) lo = x; if (x.v > hi.v) hi = x; sum += x.v; });
+    return {lo: lo, hi: hi, avg: sum / a.length};
+  }
+
+  function draw(el, data, title, isToday, yTop, step, nowMs){
+    var W = el.clientWidth || 720, H = el.clientHeight || 240;
+    var small = H < 120;
+    var padL = 34, padR = 6, padT = small ? 20 : 34, padB = 18;
+    var iw = W - padL - padR, ih = Math.max(20, H - padT - padB), n = data.length, bw = iw / n;
+    var gap = Math.max(1, Math.min(4, bw * 0.18));
+    var st = stats(data), s = '';
+    function y(v){ return padT + ih * (1 - Math.max(v, 0) / yTop); }
+    for (var g = 0; g <= yTop + 1e-9; g += step) {
+      var gy = Math.round(y(g)) + 0.5;
+      s += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + gy + '" y2="' + gy + '" stroke="' + PAL.grid + '" stroke-width="1"/>';
+      s += '<text x="' + (padL - 6) + '" y="' + (gy + 4) + '" text-anchor="end" font-size="11" fill="' + PAL.muted + '">' + String(g).replace('.', ',') + '</text>';
+    }
+    var every = bw < 9 ? 6 : (bw < 20 ? 3 : (bw < 30 ? 2 : 1));
+    var lab = '';
+    data.forEach(function(d, i){
+      var x = padL + i * bw + gap / 2, w = Math.max(1, bw - gap), top = y(d.v), h = Math.max(1, padT + ih - top);
+      var cur = isToday && nowMs >= d.ms && nowMs < d.ms + 3600000;
+      var past = isToday && nowMs >= d.ms + 3600000;
+      s += '<rect x="' + x.toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="2" fill="' + PAL[level(d.v, st.lo.v, st.hi.v)] + '"' +
+           (past ? ' opacity="0.4"' : '') + (cur ? ' stroke="' + PAL.now + '" stroke-width="2"' : '') + '/>';
+      if (cur) {
+        var cx = Math.min(Math.max(x + w / 2, padL + 18), W - padR - 18);
+        lab = '<text x="' + cx.toFixed(1) + '" y="' + (top - 6).toFixed(1) + '" text-anchor="middle" font-size="12" font-weight="600" fill="' + PAL.fg + '">' + fmt(d.v) + '</text>';
+      }
+      if (d.hour % every === 0) {
+        s += '<text x="' + (x + w / 2).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="11" fill="' + PAL.muted + '">' + p2(d.hour) + '</text>';
+      }
+    });
+    s += lab;
+    if (!small) s += '<text x="' + padL + '" y="13" font-size="12" fill="' + PAL.muted + '">' + title + '</text>';
+    el.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + title + '">' + s + '</svg>';
+  }
+
+  function dayTitle(prefix, ms){
+    var d = new Date(ms);
+    return prefix + ' ' + DAGAR[d.getDay()] + ' ' + d.getDate() + ' ' + MAN[d.getMonth()];
+  }
+  function set(id, t){ document.getElementById(id).textContent = t; }
+
+  function render(){
+    var box = document.getElementById('charts');
+    var extra = [];
+    if (CFG.skatt) extra.push('energiskatt');
+    if (CFG.paslag) extra.push('påslag');
+    if (CFG.nat) extra.push('nätavgift');
+    document.getElementById('foot').innerHTML = CFG.omrade + ' · inkl. moms' + (extra.length ? ', ' + extra.join(', ') : '') +
+      ' · Spotpris från <a href="https://www.elprisetjustnu.se" target="_blank" rel="noopener">elprisetjustnu.se</a>';
+    if (!S.today) {
+      box.innerHTML = '<div class="msg">' + (S.err ? 'Kunde inte hämta priser. Försöker igen om en stund.' : 'Hämtar priser…') + '</div>';
+      return;
+    }
+    var now = Date.now(), st = stats(S.today), cur = null;
+    S.today.forEach(function(d){ if (now >= d.ms && now < d.ms + 3600000) cur = d; });
+    set('now', cur ? fmt(cur.v) : '–');
+    set('nowlbl', cur ? 'Elpris nu, kl. ' + p2(cur.hour) + ' till ' + p2((cur.hour + 1) % 24) : 'Elpris nu');
+    set('min', fmt(st.lo.v)); set('minh', 'kl. ' + p2(st.lo.hour));
+    set('max', fmt(st.hi.v)); set('maxh', 'kl. ' + p2(st.hi.hour));
+    set('avg', fmt(st.avg));
+    var top = st.hi.v;
+    if (S.tomorrow) top = Math.max(top, stats(S.tomorrow).hi.v);
+    var step = top <= 2 ? 0.5 : (top <= 6 ? 1 : (top <= 12 ? 2 : 5));
+    var yTop = Math.max(step, Math.ceil(top / step - 1e-9) * step);
+    box.innerHTML = '<div class="chart" id="c0"></div>' + (S.tomorrow ? '<div class="chart" id="c1"></div>' : '');
+    draw(document.getElementById('c0'), S.today, dayTitle('Idag', S.today[0].ms), true, yTop, step, now);
+    if (S.tomorrow) draw(document.getElementById('c1'), S.tomorrow, dayTitle('Imorgon', S.tomorrow[0].ms), false, yTop, step, now);
+  }
+
+  function tick(){
+    var k = key(new Date());
+    if (S.day && k !== S.day) {            // nytt dygn: morgondagen blir idag
+      if (S.tomorrow) { S.today = S.tomorrow; S.day = k; }
+      S.tomorrow = null;
+      load();
+    }
+    render();
+  }
+
+  // Ritar om när rutan byter storlek, till exempel när panelen ändrar layout.
+  var rz, lastW = 0, lastH = 0;
+  function resized(){
+    var b = document.getElementById('charts');
+    if (b.clientWidth === lastW && b.clientHeight === lastH) return;
+    lastW = b.clientWidth; lastH = b.clientHeight;
+    if (window.requestAnimationFrame) { cancelAnimationFrame(rz); rz = requestAnimationFrame(render); }
+    else { clearTimeout(rz); rz = setTimeout(render, 100); }
+  }
+  window.addEventListener('resize', resized);
+  if (window.ResizeObserver) new ResizeObserver(resized).observe(document.getElementById('charts'));
+  setInterval(tick, 30000);        // flyttar markeringen för aktuell timme
+  setInterval(load, 30 * 60000);   // hämtar om priserna var 30:e minut
+  window.__elpris = {S: S, render: render, load: load, tick: tick, CFG: CFG};
+  load();
+})();
+</script>
+</body>
+</html>
