@@ -1,0 +1,58 @@
+# Lägg filen som .github/workflows/hamta-data.yml i förrådet.
+# Jobbet hämtar sådant som en webbsida inte får läsa direkt och sparar det i mappen data:
+#   data/skolmat.xml   veckans matsedel från skolmaten.se
+#   data/sopor.json    nästa tömning per kärl från SSAM
+# Adressen för sophämtningen läggs som hemlighet i förrådet:
+#   Settings > Secrets and variables > Actions > New repository secret
+#   Name: SOPADRESS   Secret: adressen precis som SSAM skriver den
+name: Hämta data till panelen
+
+on:
+  schedule:
+    - cron: '23 3,9,15 * * *'      # tre gånger per dygn, tiderna är UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  hamta:
+    runs-on: ubuntu-latest
+    env:
+      SKOLA: ojaby-skola
+      SOPADRESS: ${{ secrets.SOPADRESS }}
+    steps:
+      - name: Hämta förrådet
+        run: git clone --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+
+      - name: Skolmaten
+        run: |
+          mkdir -p data
+          if curl -fsS --max-time 30 "https://skolmaten.se/api/4/rss/week/${SKOLA}?locale=sv" -o data/skolmat.tmp && grep -q "<rss" data/skolmat.tmp; then
+            mv data/skolmat.tmp data/skolmat.xml
+          else
+            rm -f data/skolmat.tmp
+            echo "Skolmaten svarade inte, förra filen behålls"
+          fi
+
+      - name: Sophämtning
+        if: env.SOPADRESS != ''
+        run: |
+          mkdir -p data
+          if curl -fsS --max-time 30 -G "https://edpfuture.ssam.se/FutureWeb/SimpleWastePickup/GetWastePickupSchedule" \
+               --data-urlencode "address=${SOPADRESS}" -o "${RUNNER_TEMP}/sopor.raw" \
+             && jq -e '[.RhServices[] | select(.NextWastePickup != null) | {namn: (((.Description // "") | capture("(?<n>Kärl [0-9]+)").n) // "Sopor"), datum: .NextWastePickup}] | select(length > 0)' "${RUNNER_TEMP}/sopor.raw" > data/sopor.tmp; then
+            mv data/sopor.tmp data/sopor.json
+          else
+            rm -f data/sopor.tmp
+            echo "SSAM svarade inte, förra filen behålls"
+          fi
+
+      - name: Spara
+        run: |
+          date -u +%Y-%m-%dT%H:%MZ > data/uppdaterad.txt
+          git config user.name "panel-robot"
+          git config user.email "panel-robot@users.noreply.github.com"
+          git add data
+          git commit -m "Uppdaterar data" || echo "Inget nytt"
+          git push
