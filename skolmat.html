@@ -10,7 +10,7 @@ body.ljus{--bg:#ffffff;--fg:#1c1e21;--muted:#5f6368;--mark:rgba(0,0,0,0.06);--ac
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
 .wrap{box-sizing:border-box;height:100%;padding:10px 14px 8px;display:flex;flex-direction:column;gap:6px}
-.top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-right:24px}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-right:calc(24px + var(--pk-kant,0px))}
 .top h1{margin:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .top span{font-size:12px;color:var(--muted);white-space:nowrap}
 #lista{flex:1;min-height:0;display:flex;flex-direction:column;gap:3px;overflow:hidden}
@@ -57,24 +57,36 @@ var PANEL = (function(){
     var v = parseFloat(String(q.get('text') || '').replace(',', '.'));
     if (isFinite(v) && v > 0) document.documentElement.style.zoom = Math.max(0.6, Math.min(2.5, v));
   }
+  // WebPanel lägger en remsa längs vänster- och högerkanten av en inbäddad sida som fångar svep mellan panelens sidor
+  // (10 % av rutans bredd, minst 28 och högst 48 px). Tryck där når aldrig sidan. Kugghjulet och inställningarnas
+  // knappar hålls därför innanför remsan när sidan är inbäddad.
+  function kant(){
+    var inb = true; try { inb = window.top !== window; } catch (e) {}
+    var z = parseFloat(document.documentElement.style.zoom) || 1;
+    var k = inb ? (Math.max(28, Math.min(48, window.innerWidth * 0.1)) + 4) / z : 0;
+    document.documentElement.style.setProperty('--pk-kant', k.toFixed(1) + 'px');
+  }
   function kugghjul(falt){
+    kant(); setTimeout(kant, 0); setTimeout(kant, 700);
+    window.addEventListener('resize', kant);
     var css = document.createElement('style');
     css.textContent =
-      '.pk-knapp{position:fixed;top:3px;right:4px;width:30px;height:30px;padding:5px;border:0;background:transparent;color:var(--fg,#e8eaed);opacity:.38;cursor:pointer;z-index:50}' +
+      '.pk-knapp{position:fixed;top:3px;right:calc(4px + var(--pk-kant,0px));width:30px;height:30px;padding:5px;border:0;background:transparent;color:var(--fg,#e8eaed);opacity:.38;cursor:pointer;z-index:50}' +
       '.pk-knapp:active{opacity:1}.pk-knapp svg{width:100%;height:100%;display:block}' +
-      '.pk-ruta{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:var(--bg,#14161a);color:var(--fg,#e8eaed);overflow:auto;padding:8px 12px 12px;font:14px system-ui,"Segoe UI",Roboto,Arial,sans-serif;-webkit-user-select:none;user-select:none}' +
+      '.pk-ruta{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:var(--bg,#14161a);color:var(--fg,#e8eaed);overflow:auto;padding:8px calc(12px + var(--pk-kant,0px)) 12px 12px;font:14px system-ui,"Segoe UI",Roboto,Arial,sans-serif;-webkit-user-select:none;user-select:none}' +
       '.pk-ruta[hidden]{display:none}' +
-      '.pk-topp{display:flex;flex-wrap:wrap;align-items:center;gap:6px;position:sticky;top:-8px;padding:8px 0;background:var(--bg,#14161a);z-index:1}' +
+      '.pk-topp{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;position:sticky;top:-8px;padding:8px 0;background:var(--bg,#14161a);z-index:1}' +
       '.pk-topp b{flex:1 1 auto;font-size:15px}' +
       '.pk-ruta button.k{font:inherit;border:1px solid var(--muted,#a3a9b1);background:transparent;color:inherit;border-radius:8px;padding:6px 10px;cursor:pointer;white-space:nowrap}' +
       '.pk-ruta button.k.ja{background:var(--fg,#e8eaed);color:var(--bg,#14161a);border-color:var(--fg,#e8eaed);font-weight:600}' +
-      '.pk-falt{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 22px;margin-top:4px}' +
-      '.pk-falt label{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px}' +
+      '.pk-falt{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:6px 22px;margin-top:4px}' +
+      '.pk-falt label{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;min-height:34px}' +
+      '.pk-falt label span{flex:1 1 90px;min-width:0}' +
       '.pk-falt label span small{display:block;color:var(--muted,#a3a9b1);font-size:11.5px}' +
       '.pk-falt input[type=text],.pk-falt input[type=number],.pk-falt select{font:inherit;width:120px;flex:0 0 auto;padding:5px 7px;border-radius:7px;border:1px solid var(--muted,#a3a9b1);background:transparent;color:inherit}' +
       '.pk-falt select option{color:#111}' +
       '.pk-falt input[type=checkbox]{width:22px;height:22px;flex:0 0 auto}' +
-      '.pk-falt label.bred{grid-column:1/-1;flex-direction:column;align-items:stretch;gap:3px}.pk-falt label.bred input{width:auto;box-sizing:border-box}' +
+      '.pk-falt label.bred{grid-column:1/-1;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:3px}.pk-falt label.bred span{flex:0 0 auto}.pk-falt label.bred input{width:auto;box-sizing:border-box}' +
       '.pk-not{color:var(--muted,#a3a9b1);font-size:12px;margin-top:8px;-webkit-user-select:text;user-select:text;word-break:break-all}';
     document.head.appendChild(css);
 
@@ -123,7 +135,7 @@ var PANEL = (function(){
         document.getElementById('pknot').textContent = 'Kan inte spara på den här skärmen. Lägg i stället till detta sist i adressen: &' + delar.join('&');
       }
     });
-    knapp.addEventListener('click', function(){ bygg(); ruta.hidden = false; });
+    knapp.addEventListener('click', function(){ kant(); bygg(); ruta.hidden = false; });
     document.body.appendChild(knapp); document.body.appendChild(ruta);
   }
   return {q: q, kugghjul: kugghjul, skala: skala, sparat: sparat};
