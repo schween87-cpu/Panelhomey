@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Dygnet: elpris, väder och sopor</title>
+<title>Dygnet: elpris, väder och sol</title>
 <style>
 :root{--bg:#14161a;--fg:#e8eaed;--muted:#a3a9b1;--warn:#f0b429}
 body.ljus{--bg:#ffffff;--fg:#1c1e21;--muted:#5f6368;--warn:#b26a00}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
 .wrap{box-sizing:border-box;height:100%;padding:8px 14px 6px;display:flex;gap:16px;align-items:stretch}
-.left,.right{flex:0 0 auto;display:flex;flex-direction:column;justify-content:center;gap:4px;white-space:nowrap}
-.right{gap:9px;min-width:150px}
+.left{flex:0 0 auto;display:flex;flex-direction:column;justify-content:center;gap:4px;white-space:nowrap;overflow:hidden}
+#extra{display:flex;flex-direction:column;gap:2px;margin-top:5px}
+#extra:empty{display:none}
 .mid{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 #chart{flex:1;min-height:0;position:relative}
 #chart svg{position:absolute;left:0;top:0;width:100%;height:100%}
@@ -33,10 +34,8 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
 .foot{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .foot a{color:inherit}
 .msg{color:var(--muted);font-size:13px;padding:6px 0}
-@media (max-width:820px){.wx{display:none}}
-@media (max-width:640px){.right{display:none}}
-@media (max-height:175px){.row.extra{display:none}.right{gap:6px}.wx .lbl{display:none}}
-@media (max-height:150px){.wrap{padding:5px 10px 4px}.now{font-size:25px}.foot{display:none}.minmax{display:none}}
+@media (max-width:560px){.wx,#extra{display:none}}
+@media (max-height:150px){.wrap{padding:5px 10px 4px}.now{font-size:25px}.foot{display:none}}
 </style>
 </head>
 <body>
@@ -46,16 +45,109 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
     <div class="now"><span id="now">–</span> <small>kr/kWh</small></div>
     <div class="sub minmax" id="minmax"></div>
     <div class="wx" id="wxnow"></div>
+    <div id="extra"></div>
   </div>
   <div class="mid">
     <div id="chart"><div class="msg">Hämtar priser…</div></div>
     <div class="foot" id="foot"></div>
   </div>
-  <div class="right" id="right"></div>
 </div>
 <script>
 /*
-  Dygnet: elpris per timme, väder och nästa sophämtning på en rad.
+  Inställningar på skärmen. Kugghjulet öppnar en ruta där värdena kan ändras.
+  De sparas i webbläsaren på just den här skärmen och gäller före det som står i adressen.
+  Flera rutor med samma sida får egna inställningar om adressen har olika &id=.
+*/
+var PANEL = (function(){
+  var sida = (location.pathname.split('/').pop() || 'sida').replace(/\.html?$/, '');
+  var adress = location.search.replace(/^\?/, '') + '&' + location.hash.replace(/^#/, '');
+  var q = new URLSearchParams(adress), url = new URLSearchParams(adress);
+  var NYCKEL = 'panel:' + sida + (q.get('id') ? ':' + q.get('id') : '');
+  var sparat = {}, kanSpara = true;
+  try { sparat = JSON.parse(window.localStorage.getItem(NYCKEL) || '{}') || {}; } catch (e) { sparat = {}; kanSpara = false; }
+  Object.keys(sparat).forEach(function(k){ q.set(k, sparat[k]); });
+
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function skala(){                         // för sidor utan egen anpassning: text=1.2 förstorar allt 20 %
+    var v = parseFloat(String(q.get('text') || '').replace(',', '.'));
+    if (isFinite(v) && v > 0) document.documentElement.style.zoom = Math.max(0.6, Math.min(2.5, v));
+  }
+  function kugghjul(falt){
+    var css = document.createElement('style');
+    css.textContent =
+      '.pk-knapp{position:fixed;top:3px;right:4px;width:30px;height:30px;padding:5px;border:0;background:transparent;color:var(--fg,#e8eaed);opacity:.38;cursor:pointer;z-index:50}' +
+      '.pk-knapp:active{opacity:1}.pk-knapp svg{width:100%;height:100%;display:block}' +
+      '.pk-ruta{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:var(--bg,#14161a);color:var(--fg,#e8eaed);overflow:auto;padding:8px 12px 12px;font:14px system-ui,"Segoe UI",Roboto,Arial,sans-serif;-webkit-user-select:none;user-select:none}' +
+      '.pk-ruta[hidden]{display:none}' +
+      '.pk-topp{display:flex;flex-wrap:wrap;align-items:center;gap:6px;position:sticky;top:-8px;padding:8px 0;background:var(--bg,#14161a);z-index:1}' +
+      '.pk-topp b{flex:1 1 auto;font-size:15px}' +
+      '.pk-ruta button.k{font:inherit;border:1px solid var(--muted,#a3a9b1);background:transparent;color:inherit;border-radius:8px;padding:6px 10px;cursor:pointer;white-space:nowrap}' +
+      '.pk-ruta button.k.ja{background:var(--fg,#e8eaed);color:var(--bg,#14161a);border-color:var(--fg,#e8eaed);font-weight:600}' +
+      '.pk-falt{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 22px;margin-top:4px}' +
+      '.pk-falt label{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px}' +
+      '.pk-falt label span small{display:block;color:var(--muted,#a3a9b1);font-size:11.5px}' +
+      '.pk-falt input[type=text],.pk-falt input[type=number],.pk-falt select{font:inherit;width:120px;flex:0 0 auto;padding:5px 7px;border-radius:7px;border:1px solid var(--muted,#a3a9b1);background:transparent;color:inherit}' +
+      '.pk-falt select option{color:#111}' +
+      '.pk-falt input[type=checkbox]{width:22px;height:22px;flex:0 0 auto}' +
+      '.pk-falt label.bred{grid-column:1/-1;flex-direction:column;align-items:stretch;gap:3px}.pk-falt label.bred input{width:auto;box-sizing:border-box}' +
+      '.pk-not{color:var(--muted,#a3a9b1);font-size:12px;margin-top:8px;-webkit-user-select:text;user-select:text;word-break:break-all}';
+    document.head.appendChild(css);
+
+    var knapp = document.createElement('button');
+    knapp.className = 'pk-knapp'; knapp.setAttribute('aria-label', 'Inställningar');
+    var kugg = '';
+    for (var i = 0; i < 8; i++) kugg += '<rect x="10.4" y="1.6" width="3.2" height="5" rx="1" transform="rotate(' + (i * 45) + ' 12 12)"/>';
+    knapp.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + kugg + '<path fill-rule="evenodd" d="M12 5.2a6.8 6.8 0 1 0 0 13.6 6.8 6.8 0 0 0 0-13.6zm0 3.9a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 0 1 0-5.8z"/></svg>';
+    var ruta = document.createElement('div');
+    ruta.className = 'pk-ruta'; ruta.hidden = true;
+
+    function varde(f){ var v = q.get(f.k); return (v == null) ? (f.std == null ? '' : String(f.std)) : v; }
+    function bygg(){
+      var h = '<div class="pk-topp"><b>Inställningar</b><button class="k ja" data-g="spara">Spara</button><button class="k" data-g="stang">Stäng</button><button class="k" data-g="noll">Återställ</button></div><div class="pk-falt">';
+      falt.forEach(function(f, i){
+        var v = varde(f), id = 'pk' + i, inp;
+        if (f.t === 'val') inp = '<input type="checkbox" id="' + id + '"' + (v !== '0' && v !== '' ? ' checked' : '') + '>';
+        else if (f.t === 'lista') inp = '<select id="' + id + '">' + f.alt.map(function(a){ return '<option value="' + esc(a[0]) + '"' + (String(a[0]) === v ? ' selected' : '') + '>' + esc(a[1]) + '</option>'; }).join('') + '</select>';
+        else if (f.t === 'tal') inp = '<input type="number" inputmode="decimal" id="' + id + '" value="' + esc(v) + '"' + (f.steg ? ' step="' + f.steg + '"' : ' step="any"') + (f.min != null ? ' min="' + f.min + '"' : '') + (f.max != null ? ' max="' + f.max + '"' : '') + '>';
+        else inp = '<input type="text" id="' + id + '" value="' + esc(v) + '" autocomplete="off" autocapitalize="off" spellcheck="false">';
+        h += '<label class="' + (f.bred ? 'bred' : '') + '" for="' + id + '"><span>' + esc(f.n) + (f.hj ? '<small>' + esc(f.hj) + '</small>' : '') + '</span>' + inp + '</label>';
+      });
+      h += '</div><div class="pk-not" id="pknot">' + (kanSpara ? 'Sparas på den här skärmen och gäller före adressen. Återställ tar bort det som är sparat här.' : '') + '</div>';
+      ruta.innerHTML = h;
+    }
+    function las(){                          // bara det som skiljer sig från adressen sparas, så att adressen fortsätter gälla för resten
+      var ut = {};
+      falt.forEach(function(f, i){
+        var el = document.getElementById('pk' + i); if (!el) return;
+        var v = f.t === 'val' ? (el.checked ? '1' : '0') : String(el.value).trim().replace(/^(-?\d+),(\d+)$/, '$1.$2');
+        var grund = url.get(f.k); if (grund == null) grund = f.std == null ? '' : String(f.std);
+        if (v !== grund) ut[f.k] = v;
+      });
+      return ut;
+    }
+    ruta.addEventListener('click', function(e){
+      var g = e.target && e.target.getAttribute && e.target.getAttribute('data-g');
+      if (!g) return;
+      if (g === 'stang') { ruta.hidden = true; return; }
+      try {
+        if (g === 'noll') window.localStorage.removeItem(NYCKEL);
+        else { var ny = las(); if (Object.keys(ny).length) window.localStorage.setItem(NYCKEL, JSON.stringify(ny)); else window.localStorage.removeItem(NYCKEL); }
+        location.reload();
+      } catch (err) {                        // webbläsaren tillåter inte lagring här: visa vad som kan läggas i adressen
+        var v = las(), delar = Object.keys(v).map(function(k){ return k + '=' + encodeURIComponent(v[k]); });
+        document.getElementById('pknot').textContent = 'Kan inte spara på den här skärmen. Lägg i stället till detta sist i adressen: &' + delar.join('&');
+      }
+    });
+    knapp.addEventListener('click', function(){ bygg(); ruta.hidden = false; });
+    document.body.appendChild(knapp); document.body.appendChild(ruta);
+  }
+  return {q: q, kugghjul: kugghjul, skala: skala, sparat: sparat};
+})();
+</script>
+<script>
+/*
+  Dygnet: elpris per timme, väder och förväntad sol på en rad.
+  Kugghjulet uppe till höger öppnar inställningar som sparas på skärmen.
   Inställningar i adressen (öre per kWh anges exklusive moms):
     ?omrade=SE4            elområde SE1 till SE4
     &paslag=13.1           elhandlarens påslag
@@ -66,13 +158,9 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
     &timmar=3              längd på "billigaste timmarna"
     &effekt=7-20           markera effekttariffens timmar (vardagar)
     &effektman=11-3        månader då effekttariffen gäller
-    &sopor=Kärl 1,2027-01-05,14;Kärl 2,2027-01-19,28
-                           sophämtning: namn, ett datum, antal dagar emellan
-                           (filen data/sopor.json i förrådet används i första hand)
     &sol=10                solcellernas toppeffekt i kW, ger förväntad solel i kWh
     &lutning=35            panelernas lutning i grader (0 = liggande)
     &riktning=0            0 = söder, -90 = öster, 90 = väster
-    &gren=main             förrådets gren, för filerna i mappen data
     &imorgon=0             visa inte morgondagen
     &text=1.2              större eller mindre text (1 = anpassad efter rutans storlek)
     &tema=ljus             eller mork; med genomskinlig bakgrund följer sidan panelens läge
@@ -81,26 +169,18 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
   Spotpriser: elprisetjustnu.se. Väder och solinstrålning: open-meteo.com.
 */
 (function(){
-  var q = new URLSearchParams(location.search.replace(/^\?/, '') + '&' + location.hash.replace(/^#/, ''));
+  var q = PANEL.q;
   function num(k, d){ var v = parseFloat(String(q.get(k) || '').replace(',', '.')); return isFinite(v) ? v : d; }
   function range(s){ var m = /^(\d{1,2})-(\d{1,2})$/.exec(s || ''); return m ? [+m[1], +m[2]] : null; }
   function localDate(s){ var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
   function localTime(s){ var m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() : NaN; }
-  function parseSopor(s){
-    return String(s || '').split(';').map(function(p){
-      var a = p.split(','), d = localDate((a[1] || '').trim());
-      return d ? {name: (a[0] || '').trim() || 'Sopor', start: d, every: Math.max(0, parseInt(a[2], 10) || 0)} : null;
-    }).filter(Boolean);
-  }
   var CFG = {
     omrade: (q.get('omrade') || 'SE4').toUpperCase(),
     paslag: num('paslag', 13.1), skatt: num('skatt', 36), nat: num('nat', 0), moms: num('moms', 25),
     lat: num('lat', 56.88), lon: num('lon', 14.81),
     timmar: Math.max(1, Math.min(8, Math.round(num('timmar', 3)))),
     effekt: range(q.get('effekt')), effektman: range(q.get('effektman')) || [11, 3],
-    sopor: parseSopor(q.get('sopor')),
     sol: Math.max(0, num('sol', 0)), lutning: num('lutning', 35), riktning: num('riktning', 0),
-    gren: q.get('gren') || 'main',
     imorgon: q.get('imorgon') !== '0'
   };
   var bg = q.get('bakgrund') || '', genomskinlig = /^(genomskinlig|transparent)$/i.test(bg);
@@ -134,7 +214,7 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
   var VADER = {0:'Klart',1:'Mest klart',2:'Halvklart',3:'Mulet',45:'Dimma',48:'Dimma',51:'Duggregn',53:'Duggregn',55:'Duggregn',56:'Underkylt regn',57:'Underkylt regn',
     61:'Lätt regn',63:'Regn',65:'Kraftigt regn',66:'Underkylt regn',67:'Underkylt regn',71:'Lätt snöfall',73:'Snöfall',75:'Kraftigt snöfall',77:'Kornsnö',
     80:'Regnskurar',81:'Regnskurar',82:'Skyfall',85:'Snöbyar',86:'Snöbyar',95:'Åska',96:'Åska',99:'Åska'};
-  var S = {today: null, tomorrow: null, day: '', err: false, wx: null, sopLive: null};
+  var S = {today: null, tomorrow: null, day: '', err: false, wx: null};
   var H = 3600000, D = 86400000;
 
   function p2(n){ return ('0' + n).slice(-2); }
@@ -158,16 +238,6 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
       map[k].sum += s; map[k].n++;
     });
     return order.map(function(k){ var o = map[k]; return {ms: o.ms, hour: o.hour, v: total(o.sum / o.n)}; });
-  }
-  // Filer i mappen data fylls på av förrådets schemalagda jobb (GitHub Actions).
-  function dataAdresser(fil){
-    var a = [], m = /^([^.]+)\.github\.io$/.exec(location.hostname), repo = location.pathname.split('/')[1];
-    if (m && repo) a.push('https://raw.githubusercontent.com/' + m[1] + '/' + repo + '/' + CFG.gren + '/' + fil);
-    a.push(fil);
-    return a;
-  }
-  function forsta(adresser, hamta){          // första adressen som svarar vinner
-    return adresser.reduce(function(p, u){ return p.catch(function(){ return hamta(u); }); }, Promise.reject());
   }
   function getJson(u){ return fetch(u, {cache: 'no-store'}).then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
   function loadPris(){
@@ -243,28 +313,6 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
   function ikonSvg(typ, dag, x, y, px){ return typ ? '<g transform="translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') scale(' + (px / 24).toFixed(3) + ')">' + ikon(typ, dag) + '</g>' : ''; }
   function ikonHtml(typ, dag){ return typ ? '<svg viewBox="0 0 24 24" aria-hidden="true">' + ikon(typ, dag) + '</svg>' : ''; }
   function grader(v){ return String(Math.round(v)).replace('-', '−') + '°'; }
-
-  /* ---------- sopor ---------- */
-  function loadSopor(){     // data/sopor.json: [{"namn":"Kärl 1","datum":"2027-01-05"}, ...]
-    forsta(dataAdresser('data/sopor.json'), getJson).then(function(r){
-      var out = [];
-      (Array.isArray(r) ? r : []).forEach(function(x){ var d = localDate(x && x.datum); if (d) out.push({name: String(x.namn || 'Sopor'), date: d}); });
-      if (out.length) { S.sopLive = out; render(); }
-    }).catch(function(){ /* reglerna i sopor= används i stället */ });
-  }
-  function sopLista(nowMs){
-    var t0 = day0(nowMs), out = [];
-    var live = (S.sopLive || []).filter(function(x){ return x.date.getTime() >= t0.getTime(); });
-    if (live.length) out = live.map(function(x){ return {name: x.name, date: x.date}; });
-    else CFG.sopor.forEach(function(r){
-      var d = new Date(r.start.getTime());
-      if (r.every) { var k = Math.max(0, Math.ceil(Math.round((t0 - r.start) / D) / r.every)); d.setDate(d.getDate() + k * r.every); }
-      if (d.getTime() >= t0.getTime()) out.push({name: r.name, date: d});
-    });
-    out.forEach(function(x){ x.days = Math.round((x.date - t0) / D); });
-    out.sort(function(a, b){ return a.date - b.date; });
-    return out;
-  }
 
   /* ---------- beräkningar ---------- */
   function stats(a){
@@ -417,26 +465,15 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
       ' · Spotpris <a href="https://www.elprisetjustnu.se" target="_blank" rel="noopener">elprisetjustnu.se</a>' +
       (S.wx ? ' · Väder <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>' : ''));
 
-    /* höger: sopor och billigaste timmar */
-    var r = '', sop = sopLista(nowMs).slice(0, 3);
-    if (sop.length) {
-      r += '<div class="grp"><div class="lbl">Sophämtning</div>';
-      sop.forEach(function(x, i){
-        var nar = x.days === 0 ? 'idag' : (x.days === 1 ? 'i morgon' : 'om ' + x.days + ' dagar');
-        r += '<div class="row' + (x.days <= 1 ? ' snart' : '') + (i ? ' extra' : '') + '"><b>' + esc(x.name) + '</b> ' + DAGAR[x.date.getDay()] + ' ' + x.date.getDate() + ' ' + MAN[x.date.getMonth()] + ' <span>' + nar + '</span></div>';
-      });
-      r += '</div>';
-    }
-
     if (!S.today) {
       chart.innerHTML = '<div class="msg">' + (S.err ? 'Kunde inte hämta priser. Försöker igen om en stund.' : 'Hämtar priser…') + '</div>';
-      set('right', r);
       return;
     }
     var data = S.today.concat(S.tomorrow || []), st = stats(S.today), cur = null;
     S.today.forEach(function(d){ if (nowMs >= d.ms && nowMs < d.ms + H) cur = d; });
     set('now', cur ? fmt(cur.v) : '–');
     set('nowlbl', cur ? 'Elpris nu, kl. ' + p2(cur.hour) + ' till ' + p2((cur.hour + 1) % 24) : 'Elpris nu');
+    var r = '';
     set('minmax', '<div>Lägst <b>' + fmt(st.lo.v) + '</b> kl. ' + p2(st.lo.hour) + '</div><div>Högst <b>' + fmt(st.hi.v) + '</b> kl. ' + p2(st.hi.hour) + '</div>');
     var c = S.wx && S.wx.cur;
     set('wxnow', c && c.temperature_2m != null
@@ -448,24 +485,32 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
     var best = billigast(data, nowMs);
     if (best) {
       var b0 = data[best.i], b1 = data[best.i + best.n - 1], imorgon = day0(b0.ms).getTime() > day0(nowMs).getTime();
-      r += '<div class="grp"><div class="lbl">Billigaste ' + best.n + ' timmarna</div><div class="row"><b>kl. ' + p2(b0.hour) + ' till ' + p2((b1.hour + 1) % 24) + '</b>' +
-           (imorgon ? ' i morgon' : '') + ' <span>' + fmt(best.avg) + ' kr</span></div></div>';
+      r += '<div class="sub" data-prio="2">Billigast <b>kl. ' + p2(b0.hour) + ' till ' + p2((b1.hour + 1) % 24) + '</b>' + (imorgon ? ' i morgon' : '') + ', ' + fmt(best.avg) + ' kr</div>';
     }
     var sd = CFG.sol ? solDygn(nowMs) : null;
     if (sd) {
       var kwh = function(wh){ var v = solKw(wh); return (v < 10 ? v.toFixed(1) : String(Math.round(v))).replace('.', ','); };
-      r += '<div class="grp"><div class="lbl">Förväntad solel</div><div class="row"><b>' + kwh(sd[0]) + ' kWh</b> idag <span>' + kwh(sd[1]) + ' kWh i morgon</span></div></div>';
+      r += '<div class="sub" data-prio="1">Solel idag <b>' + kwh(sd[0]) + ' kWh</b>, i morgon <b>' + kwh(sd[1]) + '</b></div>';
     }
-    set('right', r);
+    set('extra', r);
+    passaVanster();
     draw(chart, data, nowMs, best);
   }
 
+  // Får inte allt plats i vänsterspalten göms det minst viktiga först: solel, billigaste timmar, lägst och högst.
+  function passaVanster(){
+    var v = document.querySelector('.left'), ordning = ['#wxnow .lbl', '#extra [data-prio="1"]', '#extra [data-prio="2"]', '#minmax'];
+    ordning.forEach(function(sel){ var e = document.querySelector(sel); if (e) e.style.display = ''; });
+    for (var i = 0; i < ordning.length && v.scrollHeight > v.clientHeight + 1; i++) {
+      var e = document.querySelector(ordning[i]); if (e) e.style.display = 'none';
+    }
+  }
   function tick(){
     var k = key(new Date());
     if (S.day && k !== S.day) {            // nytt dygn: morgondagen blir idag
       if (S.tomorrow) { S.today = S.tomorrow; S.day = k; }
       S.tomorrow = null;
-      loadPris(); loadVader(); loadSopor();
+      loadPris(); loadVader();
     }
     render();
   }
@@ -493,8 +538,25 @@ body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Robot
   setInterval(tick, 30000);                 // flyttar markeringen för aktuell timme
   setInterval(loadPris, 30 * 60000);        // priser var 30:e minut
   setInterval(loadVader, 30 * 60000);       // väder var 30:e minut
-  setInterval(loadSopor, 6 * 3600000);      // sopor var sjätte timme
-  skala(); render(); loadPris(); loadVader(); loadSopor();
+  PANEL.kugghjul([
+    {k: 'text', n: 'Textstorlek', hj: '1 = anpassad efter rutan', t: 'tal', steg: 0.05, min: 0.6, max: 2.5, std: 1},
+    {k: 'imorgon', n: 'Visa morgondagen', t: 'val', std: '1'},
+    {k: 'timmar', n: 'Billigaste timmar i rad', t: 'tal', steg: 1, min: 1, max: 8, std: 3},
+    {k: 'effekt', n: 'Effekttariff, timmar', hj: 'till exempel 7-20, tomt = av', t: 'text', std: ''},
+    {k: 'effektman', n: 'Effekttariff, månader', hj: 'till exempel 11-3', t: 'text', std: '11-3'},
+    {k: 'sol', n: 'Solceller, toppeffekt', hj: 'kW, 0 = visa inte kWh', t: 'tal', steg: 0.1, min: 0, std: 0},
+    {k: 'lutning', n: 'Panelernas lutning', hj: 'grader', t: 'tal', steg: 1, min: 0, max: 90, std: 35},
+    {k: 'riktning', n: 'Panelernas riktning', hj: '0 söder, -90 öster, 90 väster', t: 'tal', steg: 5, min: -180, max: 180, std: 0},
+    {k: 'omrade', n: 'Elområde', t: 'lista', alt: [['SE1', 'SE1'], ['SE2', 'SE2'], ['SE3', 'SE3'], ['SE4', 'SE4']], std: 'SE4'},
+    {k: 'paslag', n: 'Påslag', hj: 'öre per kWh utan moms', t: 'tal', steg: 0.1, std: 13.1},
+    {k: 'skatt', n: 'Energiskatt', hj: 'öre per kWh utan moms', t: 'tal', steg: 0.1, std: 36},
+    {k: 'nat', n: 'Nätavgift', hj: 'öre per kWh utan moms', t: 'tal', steg: 0.1, std: 0},
+    {k: 'moms', n: 'Moms', hj: 'procent', t: 'tal', steg: 1, std: 25},
+    {k: 'lat', n: 'Plats, latitud', t: 'tal', std: 56.88},
+    {k: 'lon', n: 'Plats, longitud', t: 'tal', std: 14.81},
+    {k: 'tema', n: 'Tema', t: 'lista', alt: [['', 'Följ panelen'], ['mork', 'Mörkt'], ['ljus', 'Ljust']], std: ''}
+  ]);
+  skala(); render(); loadPris(); loadVader();
 })();
 </script>
 </body>

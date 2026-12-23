@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Bilar och laddare</title>
+<style>
+:root{--bg:#14161a;--fg:#e8eaed;--muted:#a3a9b1;--bra:#3fb47a;--warn:#f0b429;--mark:rgba(255,255,255,0.08);--spar:rgba(255,255,255,0.16)}
+body.ljus{--bg:#ffffff;--fg:#1c1e21;--muted:#5f6368;--bra:#1e9a61;--warn:#b26a00;--mark:rgba(0,0,0,0.05);--spar:rgba(0,0,0,0.12)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
+.wrap{box-sizing:border-box;height:100%;padding:10px 14px 8px;display:flex;flex-direction:column;gap:6px}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-right:24px}
+.top h1{margin:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top span{font-size:12px;color:var(--muted);white-space:nowrap}
+#lista{flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));grid-auto-rows:minmax(0,1fr);gap:6px;overflow:hidden}
+.rad{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:10px;background:var(--mark);min-height:0;overflow:hidden}
+.rad svg{width:34px;height:34px;flex:0 0 auto;color:var(--muted)}
+.rad.pa svg{color:var(--fg)}
+.rad.laddar svg{color:var(--bra)}
+.rad .vad{flex:1;min-width:0}
+.rad .vad b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rad .vad span{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rad.laddar .lage{color:var(--bra)}
+.rad i{font-style:normal}
+.rad .tal{flex:0 0 auto;text-align:right;font-variant-numeric:tabular-nums}
+.rad .tal b{display:block;font-size:22px;font-weight:600;line-height:1.1}
+.rad .tal b small{font-size:13px;font-weight:400;color:var(--muted)}
+.rad .tal span{display:block;font-size:12px;color:var(--muted);white-space:nowrap}
+.stapel{position:relative;height:5px;border-radius:3px;background:var(--spar);margin-top:4px;overflow:hidden}
+.stapel i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--bra)}
+.stapel i.lag{background:var(--warn)}
+#lista.tat .rad{padding:3px 10px}#lista.tat .rad svg{width:26px;height:26px}#lista.tat .stapel{display:none}#lista.tat .tal b{font-size:18px}
+#lista.mini .vad{display:flex;align-items:baseline;gap:8px}#lista.mini .vad b{flex:0 1 auto}#lista.mini .vad span{flex:1 1 0}#lista.mini .extra{display:none}#lista.mini .tal span{display:none}#lista.mini{gap:4px}
+.msg{grid-column:1/-1;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.4;padding:0 8px}
+.landning{position:fixed;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;line-height:1.45;background:var(--bg)}
+.landning h1{font-size:20px;margin:0 0 10px}.landning p{margin:6px 0;font-size:15px;max-width:420px}.landning p.liten{font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1 id="rubrik">Bilar</h1><span id="tid"></span></div>
+  <div id="lista"><div class="msg">Väntar på värden från Homey…</div></div>
+</div>
+<script>
+/*
+  Inställningar på skärmen. Kugghjulet öppnar en ruta där värdena kan ändras.
+  De sparas i webbläsaren på just den här skärmen och gäller före det som står i adressen.
+  Flera rutor med samma sida får egna inställningar om adressen har olika &id=.
+*/
+var PANEL = (function(){
+  var sida = (location.pathname.split('/').pop() || 'sida').replace(/\.html?$/, '');
+  var adress = location.search.replace(/^\?/, '') + '&' + location.hash.replace(/^#/, '');
+  var q = new URLSearchParams(adress), url = new URLSearchParams(adress);
+  var NYCKEL = 'panel:' + sida + (q.get('id') ? ':' + q.get('id') : '');
+  var sparat = {}, kanSpara = true;
+  try { sparat = JSON.parse(window.localStorage.getItem(NYCKEL) || '{}') || {}; } catch (e) { sparat = {}; kanSpara = false; }
+  Object.keys(sparat).forEach(function(k){ q.set(k, sparat[k]); });
+
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function skala(){                         // för sidor utan egen anpassning: text=1.2 förstorar allt 20 %
+    var v = parseFloat(String(q.get('text') || '').replace(',', '.'));
+    if (isFinite(v) && v > 0) document.documentElement.style.zoom = Math.max(0.6, Math.min(2.5, v));
+  }
+  function kugghjul(falt){
+    var css = document.createElement('style');
+    css.textContent =
+      '.pk-knapp{position:fixed;top:3px;right:4px;width:30px;height:30px;padding:5px;border:0;background:transparent;color:var(--fg,#e8eaed);opacity:.38;cursor:pointer;z-index:50}' +
+      '.pk-knapp:active{opacity:1}.pk-knapp svg{width:100%;height:100%;display:block}' +
+      '.pk-ruta{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:var(--bg,#14161a);color:var(--fg,#e8eaed);overflow:auto;padding:8px 12px 12px;font:14px system-ui,"Segoe UI",Roboto,Arial,sans-serif;-webkit-user-select:none;user-select:none}' +
+      '.pk-ruta[hidden]{display:none}' +
+      '.pk-topp{display:flex;flex-wrap:wrap;align-items:center;gap:6px;position:sticky;top:-8px;padding:8px 0;background:var(--bg,#14161a);z-index:1}' +
+      '.pk-topp b{flex:1 1 auto;font-size:15px}' +
+      '.pk-ruta button.k{font:inherit;border:1px solid var(--muted,#a3a9b1);background:transparent;color:inherit;border-radius:8px;padding:6px 10px;cursor:pointer;white-space:nowrap}' +
+      '.pk-ruta button.k.ja{background:var(--fg,#e8eaed);color:var(--bg,#14161a);border-color:var(--fg,#e8eaed);font-weight:600}' +
+      '.pk-falt{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 22px;margin-top:4px}' +
+      '.pk-falt label{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px}' +
+      '.pk-falt label span small{display:block;color:var(--muted,#a3a9b1);font-size:11.5px}' +
+      '.pk-falt input[type=text],.pk-falt input[type=number],.pk-falt select{font:inherit;width:120px;flex:0 0 auto;padding:5px 7px;border-radius:7px;border:1px solid var(--muted,#a3a9b1);background:transparent;color:inherit}' +
+      '.pk-falt select option{color:#111}' +
+      '.pk-falt input[type=checkbox]{width:22px;height:22px;flex:0 0 auto}' +
+      '.pk-falt label.bred{grid-column:1/-1;flex-direction:column;align-items:stretch;gap:3px}.pk-falt label.bred input{width:auto;box-sizing:border-box}' +
+      '.pk-not{color:var(--muted,#a3a9b1);font-size:12px;margin-top:8px;-webkit-user-select:text;user-select:text;word-break:break-all}';
+    document.head.appendChild(css);
+
+    var knapp = document.createElement('button');
+    knapp.className = 'pk-knapp'; knapp.setAttribute('aria-label', 'Inställningar');
+    var kugg = '';
+    for (var i = 0; i < 8; i++) kugg += '<rect x="10.4" y="1.6" width="3.2" height="5" rx="1" transform="rotate(' + (i * 45) + ' 12 12)"/>';
+    knapp.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + kugg + '<path fill-rule="evenodd" d="M12 5.2a6.8 6.8 0 1 0 0 13.6 6.8 6.8 0 0 0 0-13.6zm0 3.9a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 0 1 0-5.8z"/></svg>';
+    var ruta = document.createElement('div');
+    ruta.className = 'pk-ruta'; ruta.hidden = true;
+
+    function varde(f){ var v = q.get(f.k); return (v == null) ? (f.std == null ? '' : String(f.std)) : v; }
+    function bygg(){
+      var h = '<div class="pk-topp"><b>Inställningar</b><button class="k ja" data-g="spara">Spara</button><button class="k" data-g="stang">Stäng</button><button class="k" data-g="noll">Återställ</button></div><div class="pk-falt">';
+      falt.forEach(function(f, i){
+        var v = varde(f), id = 'pk' + i, inp;
+        if (f.t === 'val') inp = '<input type="checkbox" id="' + id + '"' + (v !== '0' && v !== '' ? ' checked' : '') + '>';
+        else if (f.t === 'lista') inp = '<select id="' + id + '">' + f.alt.map(function(a){ return '<option value="' + esc(a[0]) + '"' + (String(a[0]) === v ? ' selected' : '') + '>' + esc(a[1]) + '</option>'; }).join('') + '</select>';
+        else if (f.t === 'tal') inp = '<input type="number" inputmode="decimal" id="' + id + '" value="' + esc(v) + '"' + (f.steg ? ' step="' + f.steg + '"' : ' step="any"') + (f.min != null ? ' min="' + f.min + '"' : '') + (f.max != null ? ' max="' + f.max + '"' : '') + '>';
+        else inp = '<input type="text" id="' + id + '" value="' + esc(v) + '" autocomplete="off" autocapitalize="off" spellcheck="false">';
+        h += '<label class="' + (f.bred ? 'bred' : '') + '" for="' + id + '"><span>' + esc(f.n) + (f.hj ? '<small>' + esc(f.hj) + '</small>' : '') + '</span>' + inp + '</label>';
+      });
+      h += '</div><div class="pk-not" id="pknot">' + (kanSpara ? 'Sparas på den här skärmen och gäller före adressen. Återställ tar bort det som är sparat här.' : '') + '</div>';
+      ruta.innerHTML = h;
+    }
+    function las(){                          // bara det som skiljer sig från adressen sparas, så att adressen fortsätter gälla för resten
+      var ut = {};
+      falt.forEach(function(f, i){
+        var el = document.getElementById('pk' + i); if (!el) return;
+        var v = f.t === 'val' ? (el.checked ? '1' : '0') : String(el.value).trim().replace(/^(-?\d+),(\d+)$/, '$1.$2');
+        var grund = url.get(f.k); if (grund == null) grund = f.std == null ? '' : String(f.std);
+        if (v !== grund) ut[f.k] = v;
+      });
+      return ut;
+    }
+    ruta.addEventListener('click', function(e){
+      var g = e.target && e.target.getAttribute && e.target.getAttribute('data-g');
+      if (!g) return;
+      if (g === 'stang') { ruta.hidden = true; return; }
+      try {
+        if (g === 'noll') window.localStorage.removeItem(NYCKEL);
+        else { var ny = las(); if (Object.keys(ny).length) window.localStorage.setItem(NYCKEL, JSON.stringify(ny)); else window.localStorage.removeItem(NYCKEL); }
+        location.reload();
+      } catch (err) {                        // webbläsaren tillåter inte lagring här: visa vad som kan läggas i adressen
+        var v = las(), delar = Object.keys(v).map(function(k){ return k + '=' + encodeURIComponent(v[k]); });
+        document.getElementById('pknot').textContent = 'Kan inte spara på den här skärmen. Lägg i stället till detta sist i adressen: &' + delar.join('&');
+      }
+    });
+    knapp.addEventListener('click', function(){ bygg(); ruta.hidden = false; });
+    document.body.appendChild(knapp); document.body.appendChild(ruta);
+  }
+  return {q: q, kugghjul: kugghjul, skala: skala, sparat: sparat};
+})();
+</script>
+<script>
+/*
+  Bilar och laddare: laddnivå, räckvidd och laddarnas läge.
+
+  Sidan hämtar ingenting själv. Värdena kommer från Homey via ett litet relä i hemmanätet, som också är
+  den adress rutan i panelen ska peka på (reläet visar den här sidan och skickar värdena till den).
+  Värdenas namn: b1_soc, b1_km, b1_lad, b1_sedd för bil 1 (b2_ för bil 2 och så vidare),
+  l1_s, l1_w, l1_kwh, l1_sist för laddare 1. Utan relä kan värden ges i adressen för prov:
+    &data=b1_soc:64,b1_km:312,l1_s:plugged_in_charging,l1_w:7400
+
+  Sidan är också mellanlandning för inloggningen hos Tibber: kommer webbläsaren hit med en engångskod
+  lämnas den vidare till en webhook i Homey (adressen följer med i inloggningslänken, bara
+  webhook.homey.app godtas). Sidan sparar ingen inloggning och innehåller inga uppgifter om något konto.
+
+  Inställningar i adressen (kan också ändras med kugghjulet):
+    ?b1=Namn&b2=Namn       bilarnas namn        &l1=Namn&l2=Namn   laddarnas namn
+    &bilar=0  &laddare=0   dölj bilarna eller laddarna
+    &rackvidd=0            dölj räckvidden      &energi=0          dölj laddad energi
+    &sedd=0                dölj när bilen senast lämnade uppgifter
+    &rubrik=Bilar  &text=1.2  &tema=ljus  &bakgrund=genomskinlig
+*/
+(function(){
+  var q = PANEL.q;
+  var bg = q.get('bakgrund') || '', genomskinlig = /^(genomskinlig|transparent)$/i.test(bg);
+  // Färgschemat måste stämma med panelens. Annars lägger webbläsaren en vit platta bakom en genomskinlig sida.
+  // Med genomskinlig bakgrund följer sidan därför panelens mörka eller ljusa läge, om inte tema anges.
+  var tema = q.get('tema') || (genomskinlig ? 'auto' : 'mork'), ljus = tema === 'ljus';
+  if (tema === 'auto' && window.matchMedia) {
+    document.documentElement.style.colorScheme = 'light dark';
+    var mq = window.matchMedia('(prefers-color-scheme: light)');
+    ljus = mq.matches;
+    var bytTema = function(){ location.reload(); };
+    if (mq.addEventListener) mq.addEventListener('change', bytTema); else if (mq.addListener) mq.addListener(bytTema);
+  } else document.documentElement.style.colorScheme = ljus ? 'light' : 'dark';
+  if (ljus) document.body.className = 'ljus';
+  if (genomskinlig) {
+    document.body.style.background = 'transparent';
+    document.body.style.setProperty('--fg', ljus ? '#000000' : '#ffffff');
+    document.body.style.setProperty('--muted', ljus ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.86)');
+  } else if (/^[0-9a-f]{3,8}$/i.test(bg)) document.body.style.background = '#' + bg;
+
+  /* ---------- mellanlandning för Tibber-inloggningen ---------- */
+  if (q.get('code') || q.get('error')) {
+    var ruta = document.createElement('div'); ruta.className = 'landning';
+    var skriv = function(r, t, l){ ruta.innerHTML = ''; [['h1', r], ['p', t], ['p', l || '']].forEach(function(x, i){ var e = document.createElement(x[0]); if (i === 2) e.className = 'liten'; e.textContent = x[1]; ruta.appendChild(e); }); };
+    document.body.appendChild(ruta);
+    var mal = null;
+    try {
+      var st = (q.get('state') || '').replace(/-/g, '+').replace(/_/g, '/'), u = atob(st + '==='.slice((st.length + 3) % 4));
+      if (/^https:\/\/webhook\.homey\.app\/[0-9a-f]{24}\/[A-Za-z0-9_-]{1,40}$/.test(u)) mal = u;
+    } catch (e) {}
+    var kod = q.get('code');
+    if (q.get('error')) { skriv('Inloggningen avbröts', 'Tibber svarade: ' + (q.get('error_description') || q.get('error')), 'Starta om från inloggningslänken.'); return; }
+    try { history.replaceState(null, '', location.pathname); } catch (e) {}      // koden ska inte ligga kvar i adressfältet
+    if (!mal) { skriv('Något saknas', 'Inloggningen gick bra hos Tibber, men länken saknade adressen till Homey.', 'Starta om från inloggningslänken.'); return; }
+    skriv('Skickar till Homey…', 'Vänta ett ögonblick.');
+    // Koden kodas två gånger, så att den är rätt kodad när Homey sätter in den i sitt anrop till Tibber
+    fetch(mal + '?tag=' + encodeURIComponent(encodeURIComponent(kod)), {mode: 'no-cors', cache: 'no-store'}).then(function(){
+      skriv('Klart', 'Inloggningen är lämnad till Homey. Du kan stänga sidan.', 'Koden gäller bara en gång och bara en kort stund.');
+    }, function(){ skriv('Kunde inte nå Homey', 'Inloggningen gick bra hos Tibber, men Homey gick inte att nå.', 'Starta om från inloggningslänken.'); });
+    return;
+  }
+
+  /* ---------- visning ---------- */
+  PANEL.skala();
+  function pa(k){ return q.get(k) !== '0'; }
+  var VISA = {bilar: pa('bilar'), laddare: pa('laddare'), rackvidd: pa('rackvidd'), energi: pa('energi'), sedd: pa('sedd')};
+  var D = {}, harData = false;
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function p2(n){ return ('0' + n).slice(-2); }
+  function txt(k){ var v = D[k]; if (v == null) return ''; v = String(v); try { v = decodeURIComponent(v); } catch (e) {} return (v === 'null' || v === 'undefined') ? '' : v; }
+  function tal(k){ var v = txt(k); if (v === '') return null; var n = parseFloat(v.replace(',', '.')); return isFinite(n) ? n : null; }
+  function sv(n, d){ return n.toFixed(d).replace('.', ','); }
+  function tagEmot(o){
+    if (!o || typeof o !== 'object') return;
+    var n = {}, antal = 0;
+    Object.keys(o).forEach(function(k){ if (/^[a-z0-9_]{1,24}$/.test(k) && antal < 80) { n[k] = o[k]; antal++; } });
+    D = n; harData = antal > 0; visa();
+  }
+  (q.get('data') || '').split(',').forEach(function(p){ var i = p.indexOf(':'); if (i > 0) { D[p.slice(0, i).trim()] = p.slice(i + 1).trim(); harData = true; } });
+
+  var SVG = '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  var BIL = SVG + '<path d="M4 20v-3.2a2 2 0 0 1 1.6-2l2.9-.6 2.5-4.1a2.6 2.6 0 0 1 2.2-1.2h6a2.6 2.6 0 0 1 2.2 1.2l2.6 4 2.2.6a2 2 0 0 1 1.5 1.9V20"/>' +
+    '<path d="M9 14h14.5M11.8 21.5h8.4M4 20v1a.5.5 0 0 0 .5.5h1.7M28 20v1a.5.5 0 0 1-.5.5h-1.7"/><circle cx="9" cy="21.5" r="2.7"/><circle cx="23" cy="21.5" r="2.7"/></svg>';
+  var LADDARE = SVG + '<rect x="7" y="4.5" width="12" height="20" rx="2.5"/><path d="M5 27.5h16M14 9.5l-3 5h4l-3 5"/>' +
+    '<path d="M19 12h2.5a2 2 0 0 1 2 2v6.5a2 2 0 0 0 4 0V13l-2.5-3"/></svg>';
+
+  var LADTILLSTAND = {charging: 'laddar', connected: 'ansluten', plugged: 'ansluten', pluggedin: 'ansluten', disconnected: 'inte ansluten', unplugged: 'inte ansluten',
+                      idle: 'vilar', complete: 'fulladdad', completed: 'fulladdad', full: 'fulladdad', fullycharged: 'fulladdad', paused: 'pausad', waiting: 'väntar', scheduled: 'schemalagd', error: 'fel'};
+  function sedd(s){
+    var d = new Date(/^\d+$/.test(s) ? Number(s) * (s.length <= 10 ? 1000 : 1) : s); if (!s || isNaN(d.getTime())) return '';
+    var nu = new Date(), dag = new Date(nu.getFullYear(), nu.getMonth(), nu.getDate()).getTime(), kl = p2(d.getHours()) + ':' + p2(d.getMinutes());
+    if (d.getTime() >= dag) return 'kl. ' + kl;
+    if (d.getTime() >= dag - 86400000) return 'i går ' + kl;
+    return d.getDate() + '/' + (d.getMonth() + 1) + ' ' + kl;
+  }
+  function finns(pre){ for (var k in D) if (k.indexOf(pre) === 0) return true; return false; }
+  function bil(n){
+    var p = 'b' + n + '_', soc = tal(p + 'soc'), km = tal(p + 'km'), lad = txt(p + 'lad'), se = sedd(txt(p + 'sedd'));
+    var lk = lad.toLowerCase().replace(/[^a-z]/g, ''), lage = lad ? (LADTILLSTAND[lk] || lad.replace(/[_.]/g, ' ').toLowerCase()) : '';
+    var laddar = lk === 'charging', under = [];
+    if (lage) under.push('<i class="lage">' + esc(lage) + '</i>');
+    if (VISA.sedd && se) under.push('<i class="extra">' + (lage ? ' · ' : '') + 'sedd ' + esc(se) + '</i>');
+    if (soc === null && !under.length) under.push('<i class="extra">' + (finns(p) ? 'inget värde' : 'väntar på Tibber') + '</i>');
+    return '<div class="rad' + (laddar ? ' laddar' : (soc !== null ? ' pa' : '')) + '">' + BIL + '<div class="vad"><b>' + esc(q.get('b' + n) || 'Bil ' + n) + '</b><span>' + under.join('') + '</span>' +
+      (soc !== null ? '<div class="stapel"><i class="' + (soc <= 20 ? 'lag' : '') + '" style="width:' + Math.max(0, Math.min(100, soc)).toFixed(0) + '%"></i></div>' : '') + '</div>' +
+      '<div class="tal"><b>' + (soc === null ? '–' : Math.round(soc)) + ' <small>%</small></b>' + (VISA.rackvidd && km !== null ? '<span>' + Math.round(km) + ' km</span>' : '') + '</div></div>';
+  }
+  function laddare(n){
+    var p = 'l' + n + '_', s = txt(p + 's'), w = tal(p + 'w'), kwh = tal(p + 'kwh'), sist = tal(p + 'sist');
+    var laddar = s === 'plugged_in_charging' || (s === '' && w !== null && w > 200), inne = /^plugged_in/.test(s);
+    var lage = s === 'plugged_out' ? 'Inte ansluten' : s === 'plugged_in' ? 'Ansluten, laddar inte' : s === 'plugged_in_paused' ? 'Pausad' : s === 'plugged_in_discharging' ? 'Laddar ur' : laddar ? 'Laddar' : (s ? s.replace(/_/g, ' ') : (finns(p) ? 'Okänt läge' : 'Väntar på Homey'));
+    var hoger = '', under = '';
+    if (laddar && w !== null) { hoger = '<b>' + sv(w / 1000, w >= 9950 ? 0 : 1) + ' <small>kW</small></b>'; if (VISA.energi && kwh !== null) under = sv(kwh, 1) + ' kWh hittills'; }
+    else if (VISA.energi) {
+      if (inne && kwh !== null && kwh > 0.05) hoger = '<b>' + sv(kwh, 1) + ' <small>kWh</small></b><span>den här gången</span>';
+      else if (sist !== null && sist > 0.05) hoger = '<b>' + sv(sist, 1) + ' <small>kWh</small></b><span>senaste laddning</span>';
+    }
+    return '<div class="rad' + (laddar ? ' laddar' : (inne ? ' pa' : '')) + '">' + LADDARE + '<div class="vad"><b>' + esc(q.get('l' + n) || 'Laddare ' + n) + '</b><span><i class="lage">' + esc(lage) + '</i>' + (under ? '<i class="extra"> · ' + under + '</i>' : '') + '</span></div>' +
+      (hoger ? '<div class="tal">' + hoger + '</div>' : '') + '</div>';
+  }
+  function antal(pre){            // så många som har ett namn i adressen eller värden, minst två
+    var m = 2; for (var n = 3; n <= 6; n++) if (q.get(pre + n) || finns(pre + n + '_')) m = n;
+    return m;
+  }
+  function visa(){
+    var el = document.getElementById('lista'), h = '', n;
+    document.getElementById('rubrik').textContent = q.get('rubrik') || (VISA.bilar && VISA.laddare ? 'Bilar och laddare' : (VISA.laddare ? 'Laddare' : 'Bilar'));
+    var t = tal('_t'), tid = '';
+    if (t) { var d = new Date(t * 1000); var kl = p2(d.getHours()) + ':' + p2(d.getMinutes()); tid = Date.now() - d.getTime() > 20 * 60000 ? 'gammalt, ' + kl : 'uppd. ' + kl; }
+    document.getElementById('tid').textContent = tid;
+    if (!harData) { el.className = ''; el.innerHTML = '<div class="msg">Väntar på värden från Homey. Rutan i panelen ska peka på reläets adress i hemmanätet, inte direkt på den här sidan.</div>'; return; }
+    if (VISA.bilar) for (n = 1; n <= antal('b'); n++) h += bil(n);
+    if (VISA.laddare) for (n = 1; n <= antal('l'); n++) h += laddare(n);
+    el.innerHTML = h || '<div class="msg">Allt är dolt. Slå på bilar eller laddare under kugghjulet.</div>';
+    // Får raderna inte plats visas de tätare: först utan stapel, sedan utan de små texterna
+    var trang = function(){ return [].some.call(el.children, function(e){ return e.scrollHeight > e.clientHeight + 1; }); };
+    el.className = '';
+    if (trang()) { el.className = 'tat'; if (trang()) el.className = 'tat mini'; }
+  }
+
+  PANEL.kugghjul([
+    {k: 'bilar', n: 'Visa bilarna', t: 'val', std: '1'},
+    {k: 'laddare', n: 'Visa laddarna', t: 'val', std: '1'},
+    {k: 'rackvidd', n: 'Visa räckvidd', t: 'val', std: '1'},
+    {k: 'energi', n: 'Visa laddad energi', t: 'val', std: '1'},
+    {k: 'sedd', n: 'Visa när bilen sågs senast', t: 'val', std: '1'},
+    {k: 'b1', n: 'Bil 1 heter', t: 'text', std: ''},
+    {k: 'b2', n: 'Bil 2 heter', t: 'text', std: ''},
+    {k: 'l1', n: 'Laddare 1 heter', t: 'text', std: ''},
+    {k: 'l2', n: 'Laddare 2 heter', t: 'text', std: ''},
+    {k: 'rubrik', n: 'Rubrik', hj: 'tomt = väljs efter innehållet', t: 'text', std: ''},
+    {k: 'text', n: 'Textstorlek', t: 'tal', steg: 0.05, min: 0.6, max: 2.5, std: 1},
+    {k: 'tema', n: 'Tema', t: 'lista', alt: [['', 'Följ panelen'], ['mork', 'Mörkt'], ['ljus', 'Ljust']], std: ''}
+  ]);
+  // Värdena kommer från reläets sida, som har den här sidan inbäddad
+  window.addEventListener('message', function(e){
+    if (e.source !== window.parent || !e.data || e.data.typ !== 'panel-data') return;
+    tagEmot(e.data.data);
+  });
+  try { if (window.parent !== window) window.parent.postMessage({typ: 'panel-klar'}, '*'); } catch (e) {}
+  window.addEventListener('resize', visa);
+  setInterval(visa, 60000);
+  window.__bilar = {tagEmot: tagEmot};
+  visa();
+})();
+</script>
+</body>
+</html>

@@ -27,6 +27,98 @@ body.vanster .wrap{align-items:flex-start;text-align:left}
 </div>
 <script>
 /*
+  Inställningar på skärmen. Kugghjulet öppnar en ruta där värdena kan ändras.
+  De sparas i webbläsaren på just den här skärmen och gäller före det som står i adressen.
+  Flera rutor med samma sida får egna inställningar om adressen har olika &id=.
+*/
+var PANEL = (function(){
+  var sida = (location.pathname.split('/').pop() || 'sida').replace(/\.html?$/, '');
+  var adress = location.search.replace(/^\?/, '') + '&' + location.hash.replace(/^#/, '');
+  var q = new URLSearchParams(adress), url = new URLSearchParams(adress);
+  var NYCKEL = 'panel:' + sida + (q.get('id') ? ':' + q.get('id') : '');
+  var sparat = {}, kanSpara = true;
+  try { sparat = JSON.parse(window.localStorage.getItem(NYCKEL) || '{}') || {}; } catch (e) { sparat = {}; kanSpara = false; }
+  Object.keys(sparat).forEach(function(k){ q.set(k, sparat[k]); });
+
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function skala(){                         // för sidor utan egen anpassning: text=1.2 förstorar allt 20 %
+    var v = parseFloat(String(q.get('text') || '').replace(',', '.'));
+    if (isFinite(v) && v > 0) document.documentElement.style.zoom = Math.max(0.6, Math.min(2.5, v));
+  }
+  function kugghjul(falt){
+    var css = document.createElement('style');
+    css.textContent =
+      '.pk-knapp{position:fixed;top:3px;right:4px;width:30px;height:30px;padding:5px;border:0;background:transparent;color:var(--fg,#e8eaed);opacity:.38;cursor:pointer;z-index:50}' +
+      '.pk-knapp:active{opacity:1}.pk-knapp svg{width:100%;height:100%;display:block}' +
+      '.pk-ruta{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:var(--bg,#14161a);color:var(--fg,#e8eaed);overflow:auto;padding:8px 12px 12px;font:14px system-ui,"Segoe UI",Roboto,Arial,sans-serif;-webkit-user-select:none;user-select:none}' +
+      '.pk-ruta[hidden]{display:none}' +
+      '.pk-topp{display:flex;flex-wrap:wrap;align-items:center;gap:6px;position:sticky;top:-8px;padding:8px 0;background:var(--bg,#14161a);z-index:1}' +
+      '.pk-topp b{flex:1 1 auto;font-size:15px}' +
+      '.pk-ruta button.k{font:inherit;border:1px solid var(--muted,#a3a9b1);background:transparent;color:inherit;border-radius:8px;padding:6px 10px;cursor:pointer;white-space:nowrap}' +
+      '.pk-ruta button.k.ja{background:var(--fg,#e8eaed);color:var(--bg,#14161a);border-color:var(--fg,#e8eaed);font-weight:600}' +
+      '.pk-falt{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 22px;margin-top:4px}' +
+      '.pk-falt label{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px}' +
+      '.pk-falt label span small{display:block;color:var(--muted,#a3a9b1);font-size:11.5px}' +
+      '.pk-falt input[type=text],.pk-falt input[type=number],.pk-falt select{font:inherit;width:120px;flex:0 0 auto;padding:5px 7px;border-radius:7px;border:1px solid var(--muted,#a3a9b1);background:transparent;color:inherit}' +
+      '.pk-falt select option{color:#111}' +
+      '.pk-falt input[type=checkbox]{width:22px;height:22px;flex:0 0 auto}' +
+      '.pk-falt label.bred{grid-column:1/-1;flex-direction:column;align-items:stretch;gap:3px}.pk-falt label.bred input{width:auto;box-sizing:border-box}' +
+      '.pk-not{color:var(--muted,#a3a9b1);font-size:12px;margin-top:8px;-webkit-user-select:text;user-select:text;word-break:break-all}';
+    document.head.appendChild(css);
+
+    var knapp = document.createElement('button');
+    knapp.className = 'pk-knapp'; knapp.setAttribute('aria-label', 'Inställningar');
+    var kugg = '';
+    for (var i = 0; i < 8; i++) kugg += '<rect x="10.4" y="1.6" width="3.2" height="5" rx="1" transform="rotate(' + (i * 45) + ' 12 12)"/>';
+    knapp.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + kugg + '<path fill-rule="evenodd" d="M12 5.2a6.8 6.8 0 1 0 0 13.6 6.8 6.8 0 0 0 0-13.6zm0 3.9a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 0 1 0-5.8z"/></svg>';
+    var ruta = document.createElement('div');
+    ruta.className = 'pk-ruta'; ruta.hidden = true;
+
+    function varde(f){ var v = q.get(f.k); return (v == null) ? (f.std == null ? '' : String(f.std)) : v; }
+    function bygg(){
+      var h = '<div class="pk-topp"><b>Inställningar</b><button class="k ja" data-g="spara">Spara</button><button class="k" data-g="stang">Stäng</button><button class="k" data-g="noll">Återställ</button></div><div class="pk-falt">';
+      falt.forEach(function(f, i){
+        var v = varde(f), id = 'pk' + i, inp;
+        if (f.t === 'val') inp = '<input type="checkbox" id="' + id + '"' + (v !== '0' && v !== '' ? ' checked' : '') + '>';
+        else if (f.t === 'lista') inp = '<select id="' + id + '">' + f.alt.map(function(a){ return '<option value="' + esc(a[0]) + '"' + (String(a[0]) === v ? ' selected' : '') + '>' + esc(a[1]) + '</option>'; }).join('') + '</select>';
+        else if (f.t === 'tal') inp = '<input type="number" inputmode="decimal" id="' + id + '" value="' + esc(v) + '"' + (f.steg ? ' step="' + f.steg + '"' : ' step="any"') + (f.min != null ? ' min="' + f.min + '"' : '') + (f.max != null ? ' max="' + f.max + '"' : '') + '>';
+        else inp = '<input type="text" id="' + id + '" value="' + esc(v) + '" autocomplete="off" autocapitalize="off" spellcheck="false">';
+        h += '<label class="' + (f.bred ? 'bred' : '') + '" for="' + id + '"><span>' + esc(f.n) + (f.hj ? '<small>' + esc(f.hj) + '</small>' : '') + '</span>' + inp + '</label>';
+      });
+      h += '</div><div class="pk-not" id="pknot">' + (kanSpara ? 'Sparas på den här skärmen och gäller före adressen. Återställ tar bort det som är sparat här.' : '') + '</div>';
+      ruta.innerHTML = h;
+    }
+    function las(){                          // bara det som skiljer sig från adressen sparas, så att adressen fortsätter gälla för resten
+      var ut = {};
+      falt.forEach(function(f, i){
+        var el = document.getElementById('pk' + i); if (!el) return;
+        var v = f.t === 'val' ? (el.checked ? '1' : '0') : String(el.value).trim().replace(/^(-?\d+),(\d+)$/, '$1.$2');
+        var grund = url.get(f.k); if (grund == null) grund = f.std == null ? '' : String(f.std);
+        if (v !== grund) ut[f.k] = v;
+      });
+      return ut;
+    }
+    ruta.addEventListener('click', function(e){
+      var g = e.target && e.target.getAttribute && e.target.getAttribute('data-g');
+      if (!g) return;
+      if (g === 'stang') { ruta.hidden = true; return; }
+      try {
+        if (g === 'noll') window.localStorage.removeItem(NYCKEL);
+        else { var ny = las(); if (Object.keys(ny).length) window.localStorage.setItem(NYCKEL, JSON.stringify(ny)); else window.localStorage.removeItem(NYCKEL); }
+        location.reload();
+      } catch (err) {                        // webbläsaren tillåter inte lagring här: visa vad som kan läggas i adressen
+        var v = las(), delar = Object.keys(v).map(function(k){ return k + '=' + encodeURIComponent(v[k]); });
+        document.getElementById('pknot').textContent = 'Kan inte spara på den här skärmen. Lägg i stället till detta sist i adressen: &' + delar.join('&');
+      }
+    });
+    knapp.addEventListener('click', function(){ bygg(); ruta.hidden = false; });
+    document.body.appendChild(knapp); document.body.appendChild(ruta);
+  }
+  return {q: q, kugghjul: kugghjul, skala: skala, sparat: sparat};
+})();
+</script>
+<script>
+/*
   Klocka med datum, vecka, namnsdag, flaggdag, helgdag och temadag.
   Inställningar i adressen:
     ?sekunder=1            visa sekunder
@@ -39,7 +131,7 @@ body.vanster .wrap{align-items:flex-start;text-align:left}
   Flaggdagar och helgdagar räknas ut i sidan. Temadagarna är ett urval.
 */
 (function(){
-  var q = new URLSearchParams(location.search.replace(/^\?/, '') + '&' + location.hash.replace(/^#/, ''));
+  var q = PANEL.q;
   var bg = q.get('bakgrund') || '', genomskinlig = /^(genomskinlig|transparent)$/i.test(bg);
   // Färgschemat måste stämma med panelens. Annars lägger webbläsaren en vit platta bakom en genomskinlig sida.
   // Med genomskinlig bakgrund följer sidan därför panelens mörka eller ljusa läge, om inte tema anges.
@@ -59,6 +151,7 @@ body.vanster .wrap{align-items:flex-start;text-align:left}
     document.body.style.setProperty('--muted', ljus ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.86)');
   } else if (/^[0-9a-f]{3,8}$/i.test(bg)) document.body.style.background = '#' + bg;
   var SEK = q.get('sekunder') === '1';
+  var TXT = Math.max(0.6, Math.min(2.5, parseFloat(String(q.get('text') || '').replace(',', '.')) || 1));
 
   var DAGAR = ['Söndag','Måndag','Tisdag','Onsdag','Torsdag','Fredag','Lördag'];
   var MAN = ['januari','februari','mars','april','maj','juni','juli','augusti','september','oktober','november','december'];
@@ -166,8 +259,8 @@ body.vanster .wrap{align-items:flex-start;text-align:left}
   function storlek(){
     var w = document.getElementById('wrap'), W = w.clientWidth || 600, Hh = w.clientHeight || 300;
     var tid = Math.max(28, Math.min(Hh * 0.42, W * (SEK ? 0.17 : 0.26)));
+    var txt = Math.max(12, Math.min(tid * 0.2, W * 0.055)) * TXT;
     document.getElementById('tid').style.fontSize = tid.toFixed(0) + 'px';
-    var txt = Math.max(12, Math.min(tid * 0.2, W * 0.055));
     document.getElementById('datum').style.fontSize = (txt * 1.15).toFixed(1) + 'px';
     document.getElementById('rader').style.fontSize = txt.toFixed(1) + 'px';
     passa();
@@ -199,6 +292,13 @@ body.vanster .wrap{align-items:flex-start;text-align:left}
   }
   window.addEventListener('resize', storlek);
   if (window.ResizeObserver) new ResizeObserver(storlek).observe(document.getElementById('wrap'));
+  PANEL.kugghjul([
+    {k: 'dagar', n: 'Egna dagar', hj: 'månad-dag:text, flera skiljs med semikolon', t: 'text', bred: true, std: ''},
+    {k: 'sekunder', n: 'Visa sekunder', t: 'val', std: '0'},
+    {k: 'justering', n: 'Justering', t: 'lista', alt: [['', 'Centrerad'], ['vanster', 'Vänster']], std: ''},
+    {k: 'text', n: 'Textstorlek under klockan', t: 'tal', steg: 0.05, min: 0.6, max: 2.5, std: 1},
+    {k: 'tema', n: 'Tema', t: 'lista', alt: [['', 'Följ panelen'], ['mork', 'Mörkt'], ['ljus', 'Ljust']], std: ''}
+  ]);
   storlek(); visa();
   setInterval(visa, 1000);
   window.__klocka = {flaggdag: flaggdag, helgdag: helgdag, temadag: temadag, vecka: vecka, pask: pask, namn: function(d){ return (NAMNTAB[d.getMonth()] || [])[d.getDate() - 1] || ''; }};
