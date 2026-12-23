@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Bussavgångar</title>
+<style>
+:root{--bg:#14161a;--fg:#e8eaed;--muted:#a3a9b1;--warn:#f0b429;--bad:#e5634d;--badge:#2f7fd1}
+body.ljus{--bg:#ffffff;--fg:#1c1e21;--muted:#5f6368;--warn:#b26a00;--bad:#c0392b;--badge:#1f6fbf}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
+.wrap{box-sizing:border-box;height:100%;padding:10px 14px 8px;display:flex;flex-direction:column;gap:6px}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.top h1{margin:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top span{font-size:12px;color:var(--muted);white-space:nowrap}
+#lista{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;overflow:hidden}
+.avg{display:flex;align-items:center;gap:10px;padding:4px 0}
+.linje{flex:0 0 auto;min-width:1.9em;text-align:center;background:var(--badge);color:#fff;font-weight:700;font-size:14px;border-radius:6px;padding:3px 5px}
+.mot{flex:1;min-width:0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mot small{display:block;font-size:11.5px;color:var(--muted)}
+.tid{flex:0 0 auto;text-align:right;font-variant-numeric:tabular-nums}
+.tid b{display:block;font-size:18px;font-weight:600;line-height:1.1}
+.tid small{font-size:12px;color:var(--muted)}
+.avg.sen .tid small{color:var(--warn)}
+.avg.installd .mot,.avg.installd .tid b{text-decoration:line-through;opacity:.55}
+.avg.installd .tid small{color:var(--bad)}
+.avg.hinnerej{opacity:.45}
+.avg:first-child .tid b{font-size:24px}
+.msg{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);font-size:14px;padding:0 10px;line-height:1.4}
+.foot{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot a{color:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1 id="rubrik">Bussavgångar</h1><span id="klockan"></span></div>
+  <div id="lista"><div class="msg">Hämtar avgångar…</div></div>
+  <div class="foot" id="foot"></div>
+</div>
+<script>
+/*
+  Bussavgångar från en hållplats, med realtid när trafikbolaget lämnar det.
+  Datakälla: Trafiklab Realtime APIs (kräver en egen gratis nyckel från trafiklab.se).
+  Inställningar i adressen:
+    ?nyckel=...            din nyckel för Trafiklab Realtime APIs (måste finnas)
+    &hallplats=Kantorsvägen   namn att söka på, eller hållplatsens id (siffror)
+    &ort=Växjö             välj träffen vars namn innehåller den här texten
+    &linje=4               visa bara den här linjen (flera: 4,8)
+    &mot=Station           visa bara avgångar vars riktning innehåller texten
+    &antal=4               antal avgångar som visas
+    &gangtid=5             minuter till hållplatsen, avgångar du inte hinner till tonas ner
+    &intervall=60          sekunder mellan uppdateringar (minst 60)
+    &rubrik=Buss 4 mot centrum
+    &tema=ljus             ljust tema (mörkt är standard)
+    &bakgrund=genomskinlig eller en färg, till exempel 1c2030
+  Nyckeln står bara i adressen du lägger in i panelen, inte i den här filen.
+*/
+(function(){
+  var q = new URLSearchParams(location.search.replace(/^\?/, '') + '&' + location.hash.replace(/^#/, ''));
+  var ljus = q.get('tema') === 'ljus', bg = q.get('bakgrund') || '';
+  if (ljus) document.body.className = 'ljus';
+  if (/^(genomskinlig|transparent)$/i.test(bg)) {
+    document.body.style.background = 'transparent';
+    document.body.style.setProperty('--fg', ljus ? '#000000' : '#ffffff');
+    document.body.style.setProperty('--muted', ljus ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.86)');
+  } else if (/^[0-9a-f]{3,8}$/i.test(bg)) document.body.style.background = '#' + bg;
+  function tal(k, d){ var v = parseFloat(q.get(k)); return isFinite(v) ? v : d; }
+  var CFG = {
+    nyckel: q.get('nyckel') || '', hallplats: (q.get('hallplats') || '').trim(), ort: (q.get('ort') || '').toLowerCase(),
+    linjer: (q.get('linje') || '').split(',').map(function(x){ return x.trim().toLowerCase(); }).filter(Boolean),
+    mot: (q.get('mot') || '').toLowerCase(), antal: Math.max(1, Math.min(12, Math.round(tal('antal', 4)))),
+    gangtid: Math.max(0, tal('gangtid', 0)), intervall: Math.max(60, tal('intervall', 60))
+  };
+  var API = 'https://realtime-api.trafiklab.se/v1/';
+  var S = {id: /^\d+$/.test(CFG.hallplats) ? CFG.hallplats : '', namn: '', avg: null, fel: '', riktningar: {}};
+
+  function p2(n){ return ('0' + n).slice(-2); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function lokal(s){ var m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d))?/.exec(s || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime() : NaN; }
+  function getJson(u){
+    return fetch(u, {cache: 'no-store'}).then(function(r){
+      if (r.status === 401 || r.status === 403) throw new Error('nyckel');
+      if (r.status === 429) throw new Error('kvot');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
+  function hittaHallplats(){
+    if (S.id) return Promise.resolve();
+    return getJson(API + 'stops/name/' + encodeURIComponent(CFG.hallplats) + '?key=' + encodeURIComponent(CFG.nyckel)).then(function(r){
+      var g = (r && r.stop_groups) || [];
+      var val = null;
+      if (CFG.ort) g.forEach(function(x){ if (!val && String(x.name || '').toLowerCase().indexOf(CFG.ort) >= 0) val = x; });
+      val = val || g[0];
+      if (!val) throw new Error('hallplats');
+      S.id = String(val.id); S.namn = val.name || '';
+    });
+  }
+  function tolka(r){
+    var ut = [];
+    ((r && r.departures) || []).forEach(function(d){
+      var rt = d.route || {}, plan = lokal(d.scheduled), verklig = lokal(d.realtime);
+      var t = isNaN(verklig) ? plan : verklig; if (isNaN(t)) return;
+      var linje = String(rt.designation || rt.name || ''), mot = String(rt.direction || (rt.destination && rt.destination.name) || '');
+      S.riktningar[linje + ' mot ' + mot] = 1;
+      if (CFG.linjer.length && CFG.linjer.indexOf(linje.toLowerCase()) < 0) return;
+      if (CFG.mot && mot.toLowerCase().indexOf(CFG.mot) < 0) return;
+      ut.push({t: t, plan: plan, linje: linje, mot: mot, installd: !!d.canceled, realtid: !!d.is_realtime,
+               lage: (d.realtime_platform && d.realtime_platform.designation) || (d.scheduled_platform && d.scheduled_platform.designation) || '',
+               id: (d.trip && d.trip.trip_id) || (linje + mot + d.scheduled)});
+      if (!S.namn && d.stop && d.stop.name) S.namn = d.stop.name;
+    });
+    return ut;
+  }
+  function tidstext(ms){ var d = new Date(ms); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(d.getHours()) + ':' + p2(d.getMinutes()); }
+  function ladda(){
+    if (!CFG.nyckel || !CFG.hallplats) { visa(); return; }
+    var bas;
+    hittaHallplats().then(function(){
+      bas = API + 'departures/' + S.id;
+      return getJson(bas + '?key=' + encodeURIComponent(CFG.nyckel));
+    }).then(function(r){
+      var a = tolka(r);
+      if (a.length >= CFG.antal) return a;       // svaret täcker en timme: hämta nästa timme om det är för få
+      return getJson(bas + '/' + tidstext(Date.now() + 3600000) + '?key=' + encodeURIComponent(CFG.nyckel)).then(function(r2){
+        var sedda = {}; a.forEach(function(x){ sedda[x.id] = 1; });
+        tolka(r2).forEach(function(x){ if (!sedda[x.id]) a.push(x); });
+        return a;
+      }).catch(function(){ return a; });
+    }).then(function(a){
+      a.sort(function(x, y){ return x.t - y.t; });
+      S.avg = a; S.fel = ''; visa();
+    }).catch(function(e){ S.fel = e && e.message || 'fel'; visa(); });
+  }
+  function visa(){
+    var el = document.getElementById('lista'), nu = Date.now(), d = new Date(nu);
+    document.getElementById('klockan').textContent = p2(d.getHours()) + ':' + p2(d.getMinutes());
+    document.getElementById('rubrik').textContent = q.get('rubrik') || (S.namn ? S.namn : 'Bussavgångar');
+    document.getElementById('foot').innerHTML = 'Källa: <a href="https://www.trafiklab.se" target="_blank" rel="noopener">Trafiklab</a>' + (S.id ? ' · hållplats ' + esc(S.id) : '');
+    if (!CFG.nyckel) { el.innerHTML = '<div class="msg">Lägg till din nyckel från Trafiklab i adressen: ?nyckel=…&amp;hallplats=…</div>'; return; }
+    if (!CFG.hallplats) { el.innerHTML = '<div class="msg">Lägg till hållplatsen i adressen: &amp;hallplats=Kantorsvägen</div>'; return; }
+    if (S.fel && !S.avg) {
+      var t = {nyckel: 'Nyckeln godkändes inte av Trafiklab.', kvot: 'Nyckelns kvot är slut för tillfället.', hallplats: 'Hittar ingen hållplats med det namnet.'}[S.fel] || 'Kunde inte hämta avgångar. Försöker igen om en stund.';
+      el.innerHTML = '<div class="msg">' + t + '</div>'; return;
+    }
+    if (!S.avg) return;
+    var kommande = S.avg.filter(function(x){ return x.t > nu - 30000; }).slice(0, CFG.antal);
+    if (!kommande.length) {
+      var andra = Object.keys(S.riktningar);
+      el.innerHTML = '<div class="msg">Inga avgångar de närmaste två timmarna' + ((CFG.linjer.length || CFG.mot) && andra.length ? '<br>Från hållplatsen går: ' + andra.slice(0, 6).map(esc).join(', ') : '') + '</div>';
+      return;
+    }
+    el.innerHTML = kommande.map(function(x){
+      var min = Math.floor((x.t - nu) / 60000), k = new Date(x.t), sen = !isNaN(x.plan) ? Math.round((x.t - x.plan) / 60000) : 0;
+      var om = x.installd ? 'Inställd' : (min <= 0 ? 'nu' : 'om ' + (min < 60 ? min + ' min' : Math.floor(min / 60) + ' h ' + (min % 60) + ' min'));
+      var extra = x.installd ? '' : (sen >= 1 ? ' · ' + sen + ' min sen' : (sen <= -1 ? ' · ' + (-sen) + ' min tidig' : ''));
+      var cls = 'avg' + (x.installd ? ' installd' : '') + (sen >= 2 ? ' sen' : '') + (!x.installd && CFG.gangtid && min < CFG.gangtid ? ' hinnerej' : '');
+      return '<div class="' + cls + '"><div class="linje">' + esc(x.linje) + '</div><div class="mot">' + esc(x.mot) +
+        '<small>' + (x.lage ? 'Läge ' + esc(x.lage) + ' · ' : '') + (x.realtid ? 'realtid' : 'tidtabell') + '</small></div>' +
+        '<div class="tid"><b>' + p2(k.getHours()) + ':' + p2(k.getMinutes()) + '</b><small>' + om + extra + '</small></div></div>';
+    }).join('');
+    while (el.children.length > 1 && el.scrollHeight > el.clientHeight + 1) el.removeChild(el.lastChild);   // visa bara hela rader
+  }
+  function schema(){                       // glesare på natten för att spara på nyckelns kvot
+    var h = new Date().getHours(), s = (h >= 1 && h < 5) ? Math.max(CFG.intervall, 600) : CFG.intervall;
+    setTimeout(function(){ if (!document.hidden) ladda(); schema(); }, s * 1000);
+  }
+  setInterval(visa, 15000);
+  visa(); ladda(); schema();
+})();
+</script>
+</body>
+</html>
