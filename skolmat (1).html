@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skolmaten</title>
+<style>
+:root{--bg:#14161a;--fg:#e8eaed;--muted:#a3a9b1;--mark:rgba(255,255,255,0.10);--accent:#3fb47a}
+body.ljus{--bg:#ffffff;--fg:#1c1e21;--muted:#5f6368;--mark:rgba(0,0,0,0.06);--accent:#1e9a61}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
+.wrap{box-sizing:border-box;height:100%;padding:10px 14px 8px;display:flex;flex-direction:column;gap:6px}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.top h1{margin:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top span{font-size:12px;color:var(--muted);white-space:nowrap}
+#lista{flex:1;min-height:0;display:flex;flex-direction:column;gap:3px;overflow:hidden}
+.dag{display:flex;gap:10px;padding:5px 8px;border-radius:8px;border-left:3px solid transparent}
+.dag .namn{flex:0 0 2.6em;font-size:13px;font-weight:600;color:var(--muted);padding-top:1px}
+.dag .mat{flex:1;min-width:0;font-size:14px;line-height:1.3}
+.dag .mat div+div{color:var(--muted);font-size:13px}
+.dag.idag{background:var(--mark);border-left-color:var(--accent)}
+.dag.idag .namn{color:var(--fg)}
+.dag.idag .mat{font-size:16px}
+.dag.varit{opacity:.5}
+.stor{flex:1;display:flex;flex-direction:column;justify-content:center;gap:4px}
+.stor .lbl{font-size:12px;color:var(--muted)}
+.stor .ratt{font-size:20px;font-weight:600;line-height:1.25}
+.stor .ovrigt{font-size:14px;color:var(--muted)}
+.msg{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);font-size:14px;padding:0 10px}
+.foot{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot a{color:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1 id="rubrik">Skolmaten</h1><span id="vecka"></span></div>
+  <div id="lista"><div class="msg">Hämtar matsedeln…</div></div>
+  <div class="foot" id="foot"></div>
+</div>
+<script>
+/*
+  Skolmaten: veckans lunch från filen data/skolmat.xml i förrådet.
+  Filen är skolans RSS-flöde hos skolmaten.se och fylls på av förrådets
+  schemalagda jobb (.github/workflows/hamta-data.yml). Flödet går inte att
+  läsa direkt från en webbsida, därför går det via förrådet.
+  Inställningar i adressen:
+    ?visa=vecka            hela veckan (standard när rutan är hög nog)
+    ?visa=idag             bara dagens lunch, stor text
+    &fil=data/skolmat.xml  annan fil, till exempel för en skola till
+    &rubrik=Öjaby skola    egen rubrik
+    &gren=main             förrådets gren
+    &tema=ljus             eller mork; med genomskinlig bakgrund följer sidan panelens läge
+    &bakgrund=genomskinlig eller en färg, till exempel 1c2030
+*/
+(function(){
+  var q = new URLSearchParams(location.search.replace(/^\?/, '') + '&' + location.hash.replace(/^#/, ''));
+  var bg = q.get('bakgrund') || '', genomskinlig = /^(genomskinlig|transparent)$/i.test(bg);
+  // Färgschemat måste stämma med panelens. Annars lägger webbläsaren en vit platta bakom en genomskinlig sida.
+  // Med genomskinlig bakgrund följer sidan därför panelens mörka eller ljusa läge, om inte tema anges.
+  var tema = q.get('tema') || (genomskinlig ? 'auto' : 'mork'), ljus = tema === 'ljus';
+  if (tema === 'auto' && window.matchMedia) {
+    document.documentElement.style.colorScheme = 'light dark';
+    var mq = window.matchMedia('(prefers-color-scheme: light)');
+    ljus = mq.matches;
+    var bytTema = function(){ location.reload(); };
+    if (mq.addEventListener) mq.addEventListener('change', bytTema); else if (mq.addListener) mq.addListener(bytTema);
+  } else document.documentElement.style.colorScheme = ljus ? 'light' : 'dark';
+  if (ljus) document.body.className = 'ljus';
+  if (genomskinlig) {
+    document.body.style.background = 'transparent';
+    document.body.style.setProperty('--fg', ljus ? '#000000' : '#ffffff');
+    document.body.style.setProperty('--muted', ljus ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.86)');
+  } else if (/^[0-9a-f]{3,8}$/i.test(bg)) document.body.style.background = '#' + bg;
+  var FIL = q.get('fil') || 'data/skolmat.xml', GREN = q.get('gren') || 'main';
+  var VECKODAGAR = ['söndag','måndag','tisdag','onsdag','torsdag','fredag','lördag'];
+  var KORT = ['Sön','Mån','Tis','Ons','Tors','Fre','Lör'];
+  var S = {dagar: null, skola: '', vecka: '', tom: '', fel: false, hamtad: 0};
+
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function dataAdresser(fil){
+    var a = [], m = /^([^.]+)\.github\.io$/.exec(location.hostname), repo = location.pathname.split('/')[1];
+    if (m && repo) a.push('https://raw.githubusercontent.com/' + m[1] + '/' + repo + '/' + GREN + '/' + fil);
+    a.push(fil);
+    return a;
+  }
+  function getText(u){ return fetch(u, {cache: 'no-store'}).then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }); }
+  function forsta(adresser, hamta){
+    return adresser.reduce(function(p, u){ return p.catch(function(){ return hamta(u); }); }, Promise.reject());
+  }
+  function rader(html){                    // beskrivningen kan ha <br>, radbrytningar eller andra taggar
+    var d = document.createElement('div');
+    d.innerHTML = String(html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|li|div)>/gi, '\n');
+    return (d.textContent || '').split(/\n+/).map(function(x){ return x.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+  }
+  function tolka(xml){
+    var doc = new DOMParser().parseFromString(xml, 'text/xml');
+    if (doc.getElementsByTagName('parsererror').length || !doc.getElementsByTagName('rss').length) throw new Error('inte RSS');
+    function txt(el, tag){ var n = el.getElementsByTagName(tag)[0]; return n ? (n.textContent || '').trim() : ''; }
+    var kanal = doc.getElementsByTagName('channel')[0], titel = kanal ? txt(kanal, 'title') : '';
+    S.skola = titel.replace(/^\s*Skolmaten\s*[-–]\s*/i, '');
+    var dagar = [], tom = '', vecka = '';
+    Array.prototype.forEach.call(doc.getElementsByTagName('item'), function(it){
+      var t = txt(it, 'title'), r = rader(txt(it, 'description'));
+      var v = /vecka\s*(\d+)/i.exec(t); if (v) vecka = v[1];
+      var wd = -1; VECKODAGAR.forEach(function(n, i){ if (t.toLowerCase().indexOf(n) >= 0) wd = i; });
+      if (wd < 0) {                         // ingen veckodag i rubriken: en hel vecka utan meny, eller ett datum
+        var p = new Date(txt(it, 'pubDate'));
+        if (/^vecka\s*\d+$/i.test(t)) { tom = r.join(' ') || 'Ingen meny'; return; }
+        if (!isNaN(p.getTime())) wd = p.getDay();
+      }
+      if (wd >= 0 && r.length) dagar.push({wd: wd, mat: r});
+    });
+    S.dagar = dagar; S.tom = tom; S.vecka = vecka;
+  }
+  function ladda(){
+    forsta(dataAdresser(FIL), getText).then(function(x){ tolka(x); S.fel = false; S.hamtad = Date.now(); visa(); })
+      .catch(function(){ if (!S.dagar) { S.fel = true; visa(); } });
+  }
+  function visa(){
+    var el = document.getElementById('lista'), nu = new Date(), idag = nu.getDay();
+    document.getElementById('rubrik').textContent = q.get('rubrik') || (S.skola ? 'Skolmaten · ' + S.skola : 'Skolmaten');
+    document.getElementById('vecka').textContent = S.vecka ? 'vecka ' + S.vecka : '';
+    document.getElementById('foot').innerHTML = 'Matsedel från <a href="https://skolmaten.se" target="_blank" rel="noopener">skolmaten.se</a>';
+    if (S.fel) { el.innerHTML = '<div class="msg">Ingen matsedel hämtad ännu. Jobbet i förrådet fyller på filen ' + esc(FIL) + '.</div>'; return; }
+    if (!S.dagar) return;
+    if (!S.dagar.length) { el.innerHTML = '<div class="msg">' + esc(S.tom || 'Ingen meny den här veckan') + '</div>'; return; }
+    var lage = q.get('visa') || ((el.clientHeight || 300) >= 150 ? 'vecka' : 'idag');
+    if (lage !== 'idag') {
+      el.innerHTML = S.dagar.map(function(x){
+        return '<div class="dag' + (x.wd === idag ? ' idag' : (x.wd < idag ? ' varit' : '')) + '"><div class="namn">' + KORT[x.wd] + '</div><div class="mat">' +
+          x.mat.map(function(m){ return '<div>' + esc(m) + '</div>'; }).join('') + '</div></div>';
+      }).join('');
+      if (el.scrollHeight <= el.clientHeight + 1) return;
+      lage = 'idag';                         // veckan får inte plats: visa dagens lunch i stället
+    }
+    {
+      var d = null, etikett = 'Idag';
+      S.dagar.forEach(function(x){ if (x.wd === idag) d = x; });
+      if (!d) { S.dagar.forEach(function(x){ if (!d && x.wd > idag) { d = x; etikett = x.wd === idag + 1 ? 'I morgon' : KORT[x.wd]; } }); }
+      if (!d) { el.innerHTML = '<div class="msg">Ingen mer skollunch den här veckan</div>'; return; }
+      el.innerHTML = '<div class="stor"><div class="lbl">' + etikett + '</div><div class="ratt">' + esc(d.mat[0]) + '</div>' +
+        (d.mat.length > 1 ? '<div class="ovrigt">' + d.mat.slice(1).map(esc).join(' · ') + '</div>' : '') + '</div>';
+    }
+  }
+  var sistDag = new Date().getDate();
+  setInterval(function(){ var d = new Date().getDate(); if (d !== sistDag) { sistDag = d; visa(); } }, 60000);
+  setInterval(ladda, 3 * 3600000);
+  window.addEventListener('resize', visa);
+  ladda();
+})();
+</script>
+</body>
+</html>
