@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https:; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>Hem: provsida mot Homey</title>
+<style>
+  :root {
+    --bg: #14162c; --yta: #1f2244; --kant: #343866; --text: #eef0ff; --svag: #a3a8d6;
+    --bra: #5fd39a; --fel: #ff7b8a; --vant: #f2c661; --accent: #8fa2ff;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #eceaf7; --yta: #ffffff; --kant: #d3d0ea; --text: #1c1d33; --svag: #5d6080;
+            --bra: #17825a; --fel: #c2283c; --vant: #8a6200; --accent: #3f51c9; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding: 16px; }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  p { margin: 0 0 10px; }
+  .svag { color: var(--svag); font-size: 14px; }
+  .kort { background: var(--yta); border: 1px solid var(--kant); border-radius: 14px; padding: 14px 16px; margin: 14px 0; }
+  label { display: block; font-size: 14px; color: var(--svag); margin: 10px 0 4px; }
+  input[type=text], input[type=password], input[type=search] {
+    width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--kant);
+    background: var(--bg); color: var(--text); font: inherit;
+  }
+  button { font: inherit; padding: 11px 16px; border-radius: 10px; border: 1px solid var(--kant); background: var(--bg); color: var(--text); cursor: pointer; }
+  button.huvud { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .knappar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  code, .kod { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; }
+  ol.steg { list-style: none; margin: 0; padding: 0; }
+  ol.steg li { display: flex; gap: 10px; padding: 6px 0; border-top: 1px solid var(--kant); }
+  ol.steg li:first-child { border-top: 0; }
+  .prick { flex: 0 0 22px; text-align: center; font-weight: 700; }
+  .ok .prick { color: var(--bra); } .nej .prick { color: var(--fel); } .pa .prick { color: var(--vant); }
+  .steg .vad { flex: 1; min-width: 0; }
+  .steg .mer { display: block; color: var(--svag); font-size: 14px; word-break: break-word; }
+  .nej .mer { color: var(--fel); }
+  .ratt { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 14px; }
+  .ratt div { display: flex; gap: 8px; }
+  .zon { margin: 14px 0 4px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--svag); }
+  .enhet { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 7px 0; border-top: 1px solid var(--kant); }
+  .enhet .namn { flex: 1 1 180px; min-width: 0; }
+  .enhet.borta .namn { color: var(--svag); }
+  .varden { display: flex; flex-wrap: wrap; gap: 6px; }
+  .varde { background: var(--bg); border: 1px solid var(--kant); border-radius: 999px; padding: 2px 10px; font-size: 14px; white-space: nowrap; transition: background .6s, border-color .6s; }
+  .varde.ny { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .rad { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hem: provsida mot Homey</h1>
+  <p class="svag">Visar om en egen sida kan logga in på din Homey och läsa värden direkt. Sidan läser bara, den ändrar ingenting i Homey.</p>
+
+  <div class="kort" id="ram" hidden>
+    <b>Öppna sidan direkt i webbläsaren.</b>
+    <p class="svag">Inloggningen går inte att göra inuti en ruta i en annan sida.</p>
+  </div>
+
+  <div class="kort" id="uppgifter" hidden>
+    <h2>Klientuppgifter</h2>
+    <p class="svag">Finns under din klient i Homey Developer Tools. De sparas bara i den här webbläsaren, inte på GitHub.</p>
+    <label for="f-id">Client ID</label>
+    <input type="text" id="f-id" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label for="f-hem">Client Secret</label>
+    <input type="password" id="f-hem" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p class="svag" style="margin-top:10px">Klientens Redirect URL måste vara exakt:<br><span class="kod" id="f-adress"></span></p>
+    <div class="knappar"><button class="huvud" id="k-spara">Spara och logga in</button></div>
+    <p class="svag" id="f-fel" style="color:var(--fel);margin-top:10px" hidden></p>
+  </div>
+
+  <div class="kort" id="stegkort" hidden>
+    <h2>Anslutning</h2>
+    <ol class="steg" id="steg"></ol>
+    <div class="knappar">
+      <button class="huvud" id="k-logga" hidden>Logga in hos Homey</button>
+      <button id="k-om">Försök igen</button>
+      <button id="k-ut">Logga ut</button>
+      <button id="k-glom">Byt klientuppgifter</button>
+    </div>
+  </div>
+
+  <div class="kort" id="rattkort" hidden>
+    <h2>Vad sidan får göra</h2>
+    <div class="ratt" id="ratt"></div>
+    <p class="svag" style="margin-top:10px">Rättigheter enligt Homey: <span class="kod" id="scopes"></span></p>
+  </div>
+
+  <div class="kort" id="enhetskort" hidden>
+    <div class="rad">
+      <h2 style="margin:0">Enheter</h2>
+      <span class="svag" id="uppd"></span>
+    </div>
+    <input type="search" id="sok" placeholder="Sök enhet eller rum" style="margin-top:10px">
+    <div id="enheter"></div>
+  </div>
+</main>
+
+<script>
+'use strict';
+(function () {
+  var ATHOM = 'https://api.athom.com';
+  var ADRESS = location.origin + location.pathname;          // måste vara klientens Redirect URL
+  var INTERVALL = 10000;                                      // ms mellan läsningarna av enheterna
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ---------- lagring i den här webbläsaren ---------- */
+  var LS = {
+    las: function (k) { try { return JSON.parse(localStorage.getItem('panel:hem:' + k) || 'null'); } catch (e) { return null; } },
+    spara: function (k, v) { try { localStorage.setItem('panel:hem:' + k, JSON.stringify(v)); } catch (e) {} },
+    bort: function (k) { try { localStorage.removeItem('panel:hem:' + k); } catch (e) {} }
+  };
+
+  function Fel(text, kod) { var e = new Error(text); e.kod = kod || ''; return e; }
+  function b64(s) { return btoa(unescape(encodeURIComponent(s))); }
+  function formdata(o) { return Object.keys(o).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(o[k]); }).join('&'); }
+  function kort(s) { s = String(s == null ? '' : s); return s.length > 220 ? s.slice(0, 220) + '…' : s; }
+  function slump() { var a = new Uint8Array(16); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+
+  async function svar(r) {
+    var t = await r.text(), j = null;
+    try { j = JSON.parse(t); } catch (e) {}
+    return { ok: r.ok, status: r.status, json: j, text: t };
+  }
+  function felText(s) {
+    var j = s.json;
+    var m = j && (j.error_description || j.message || j.error);
+    return 'svar ' + s.status + (m ? ': ' + kort(m) : (s.text ? ': ' + kort(s.text) : ''));
+  }
+  async function hamta(url, opts, tid) {
+    var ac = new AbortController();
+    var t = setTimeout(function () { ac.abort(); }, tid || 20000);
+    try { return await fetch(url, Object.assign({ signal: ac.signal, cache: 'no-store' }, opts || {})); }
+    catch (e) { throw Fel(e.name === 'AbortError' ? 'inget svar i tid' : 'gick inte att nå (' + kort(e.message) + ')', 'nat'); }
+    finally { clearTimeout(t); }
+  }
+
+  /* ---------- Athoms inloggning (OAuth2) ---------- */
+  async function tokenAnrop(params) {
+    var k = LS.las('klient');
+    if (!k) throw Fel('klientuppgifter saknas', 'klient');
+    var s = await svar(await hamta(ATHOM + '/oauth2/token', {
+      method: 'POST',
+      headers: { 'Authorization': 'Basic ' + b64(k.id + ':' + k.hemlighet), 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: formdata(params)
+    }));
+    if (!s.ok || !s.json || !s.json.access_token) {
+      var kod = s.json && s.json.error || '';
+      throw Fel(felText(s), kod === 'invalid_client' ? 'klient' : (s.status === 400 || s.status === 401 ? 'inlogg' : ''));
+    }
+    var gammal = LS.las('inlogg') || {};
+    LS.spara('inlogg', {
+      a: s.json.access_token,
+      r: s.json.refresh_token || gammal.r || '',
+      ut: Date.now() + (Number(s.json.expires_in) || 3600) * 1000
+    });
+  }
+  var fornyar = null;
+  function fornya() {
+    if (!fornyar) {
+      var t = LS.las('inlogg');
+      if (!t || !t.r) return Promise.reject(Fel('inte inloggad', 'inlogg'));
+      fornyar = tokenAnrop({ grant_type: 'refresh_token', refresh_token: t.r })
+        .finally(function () { fornyar = null; });
+    }
+    return fornyar;
+  }
+  async function athom(path, opts, andra) {
+    var t = LS.las('inlogg');
+    if (!t || !t.a) throw Fel('inte inloggad', 'inlogg');
+    if (t.ut - Date.now() < 60000 && t.r) { await fornya(); t = LS.las('inlogg'); }
+    var o = Object.assign({}, opts || {});
+    o.headers = Object.assign({ 'Authorization': 'Bearer ' + t.a }, o.headers || {});
+    var s = await svar(await hamta(ATHOM + path, o));
+    if (s.status === 401 && !andra) { await fornya(); return athom(path, opts, true); }
+    if (!s.ok) throw Fel(felText(s), s.status === 401 ? 'inlogg' : '');
+    return s.json !== null ? s.json : s.text;
+  }
+  function loggaIn() {
+    var k = LS.las('klient');
+    if (!k) return visaUppgifter();
+    var state = slump();
+    LS.spara('state', state);
+    location.href = ATHOM + '/oauth2/authorise?' + formdata({ client_id: k.id, redirect_uri: ADRESS, response_type: 'code', state: state });
+  }
+
+  /* ---------- Homey ---------- */
+  var H = { id: '', namn: '', version: '', bas: '', vag: '', token: '' };
+
+  async function ping(bas, id, tid) {
+    var r = await hamta(bas + '/api/manager/system/ping?id=' + encodeURIComponent(id), {}, tid);
+    if (!r.ok) throw Fel('svar ' + r.status);
+  }
+  async function hamtaKonto() { return athom('/user/me'); }
+  async function hittaHomey(jag) {
+    var lista = (jag && jag.homeys) || [];
+    if (!lista.length) throw Fel('kontot har ingen Homey');
+    var h = lista[0];
+    H.id = h._id || h.id || '';
+    H.namn = h.name || 'Homey';
+    H.version = h.softwareVersion || '';
+    var vagar = [];
+    if (h.localUrlSecure) vagar.push({ vag: 'direkt i hemmanätet', bas: h.localUrlSecure, tid: 2500 });
+    if (h.remoteUrl) vagar.push({ vag: 'via Athoms moln', bas: h.remoteUrl, tid: 8000 });
+    if (!vagar.length) throw Fel('Homey har ingen adress som går att nå från en webbsida');
+    var sista = null;
+    for (var i = 0; i < vagar.length; i++) {
+      try { await ping(vagar[i].bas, H.id, vagar[i].tid); H.bas = vagar[i].bas.replace(/\/+$/, ''); H.vag = vagar[i].vag; break; }
+      catch (e) { sista = e; }
+    }
+    if (!H.bas) throw Fel('Homey svarar inte (' + (sista ? sista.message : '') + ')');
+    return lista.length;
+  }
+  async function nySession() {
+    var jwt = await athom('/delegation/token?audience=homey&homeyId=' + encodeURIComponent(H.id),
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (typeof jwt !== 'string' || !jwt) throw Fel('oväntat svar från Athom');
+    var s = await svar(await hamta(H.bas + '/api/manager/users/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: jwt })
+    }));
+    var tok = typeof s.json === 'string' ? s.json : (s.json === null ? s.text.trim() : '');
+    if (!s.ok || !tok) throw Fel(felText(s));
+    H.token = tok;
+    LS.spara('session', { id: H.id, token: H.token });
+  }
+  async function homey(path, andra) {
+    if (!H.token) await nySession();
+    var s = await svar(await hamta(H.bas + '/api/manager' + path, { headers: { 'Authorization': 'Bearer ' + H.token } }));
+    if (s.status === 401 && !andra) { H.token = ''; LS.bort('session'); await nySession(); return homey(path, true); }
+    if (!s.ok) throw Fel(felText(s), s.status === 403 ? 'ratt' : '');
+    return s.json;
+  }
+
+  /* ---------- visning: stegen ---------- */
+  var STEG = [
+    ['klient', 'Klientuppgifter'],
+    ['inlogg', 'Inloggning hos Homey'],
+    ['homey', 'Hittar din Homey'],
+    ['session', 'Loggar in på din Homey'],
+    ['data', 'Läser data']
+  ];
+  var lage = {};
+  function steg(id, typ, mer) { lage[id] = { typ: typ, mer: mer || '' }; ritaSteg(); }
+  function ritaSteg() {
+    var ol = $('steg'); ol.textContent = '';
+    STEG.forEach(function (s) {
+      var l = lage[s[0]] || { typ: '', mer: '' };
+      var li = document.createElement('li');
+      li.className = l.typ;
+      var p = document.createElement('span'); p.className = 'prick';
+      p.textContent = l.typ === 'ok' ? '✓' : l.typ === 'nej' ? '✗' : l.typ === 'pa' ? '…' : '·';
+      var v = document.createElement('span'); v.className = 'vad'; v.textContent = s[1];
+      if (l.mer) { var m = document.createElement('span'); m.className = 'mer'; m.textContent = l.mer; v.appendChild(m); }
+      li.appendChild(p); li.appendChild(v); ol.appendChild(li);
+    });
+  }
+
+  /* ---------- visning: rättigheter ---------- */
+  var OMRADEN = [
+    ['Enheter', '/devices/device/'],
+    ['Rum', '/zones/zone'],
+    ['Flöden', '/flow/flow'],
+    ['Avancerade flöden', '/flow/advancedflow'],
+    ['Variabler', '/logic/variable'],
+    ['Insights (historik)', '/insights/log/'],
+    ['Energi just nu', '/energy/live']
+  ];
+  function harScope(scopes, vill) {
+    return scopes.some(function (s) {
+      if (s === vill || s === 'homey' || vill.indexOf(s + '.') === 0) return true;
+      return /\.readonly$/.test(vill) && s === vill.replace(/\.readonly$/, '');
+    });
+  }
+  function rattRad(text, ok, mer) {
+    var d = document.createElement('div');
+    var p = document.createElement('b'); p.textContent = ok ? '✓' : '✗'; p.style.color = ok ? 'var(--bra)' : 'var(--fel)';
+    var t = document.createElement('span'); t.textContent = text + (mer ? ' (' + mer + ')' : '');
+    d.appendChild(p); d.appendChild(t); $('ratt').appendChild(d);
+  }
+  function antal(x) { return Array.isArray(x) ? x.length : (x && typeof x === 'object' ? Object.keys(x).length : 0); }
+
+  /* ---------- visning: enheter ---------- */
+  var FORST = ['onoff', 'dim', 'measure_temperature', 'target_temperature', 'measure_humidity', 'measure_power', 'measure_battery', 'meter_power'];
+  var zoner = {}, forra = {}, senast = null;
+
+  function fmt(id, c) {
+    var v = c.value, u = c.units || '';
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'boolean') {
+      if (id === 'onoff') return v ? 'på' : 'av';
+      return (c.title || id) + ': ' + (v ? 'ja' : 'nej');
+    }
+    if (typeof v === 'number') {
+      if (id === 'dim') return Math.round(v * 100) + ' %';
+      var n = Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10;
+      return String(n).replace('.', ',') + (u ? ' ' + u : '');
+    }
+    if (typeof v === 'string') return v.length > 24 ? null : (c.title ? c.title + ': ' : '') + v;
+    return null;
+  }
+  function varden(d) {
+    var co = d.capabilitiesObj || {}, ut = [];
+    var ids = FORST.filter(function (id) { return co[id]; });
+    Object.keys(co).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+    for (var i = 0; i < ids.length && ut.length < 4; i++) {
+      var t = fmt(ids[i], co[ids[i]]);
+      if (t) ut.push({ id: ids[i], text: t });
+    }
+    return ut;
+  }
+  function ritaEnheter() {
+    if (!senast) return;
+    var sok = $('sok').value.trim().toLowerCase();
+    var grupper = {};
+    Object.keys(senast).forEach(function (id) {
+      var d = senast[id], z = (zoner[d.zone] && zoner[d.zone].name) || 'Utan rum';
+      if (sok && (d.name + ' ' + z).toLowerCase().indexOf(sok) < 0) return;
+      (grupper[z] = grupper[z] || []).push(d);
+    });
+    var rot = $('enheter'); rot.textContent = '';
+    var nu = {};
+    Object.keys(grupper).sort(function (a, b) { return a.localeCompare(b, 'sv'); }).forEach(function (z) {
+      var h = document.createElement('div'); h.className = 'zon'; h.textContent = z; rot.appendChild(h);
+      grupper[z].sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'sv'); }).forEach(function (d) {
+        var rad = document.createElement('div'); rad.className = 'enhet' + (d.available === false ? ' borta' : '');
+        var n = document.createElement('span'); n.className = 'namn'; n.textContent = d.name + (d.available === false ? ' (svarar inte)' : '');
+        var vs = document.createElement('span'); vs.className = 'varden';
+        varden(d).forEach(function (v) {
+          var nyckel = d.id + '|' + v.id;
+          nu[nyckel] = v.text;
+          var s = document.createElement('span'); s.className = 'varde'; s.textContent = v.text;
+          if (forra[nyckel] !== undefined && forra[nyckel] !== v.text) { s.className += ' ny'; setTimeout(function () { s.className = 'varde'; }, 2500); }
+          vs.appendChild(s);
+        });
+        rad.appendChild(n); rad.appendChild(vs); rot.appendChild(rad);
+      });
+    });
+    if (!rot.firstChild) { var tom = document.createElement('p'); tom.className = 'svag'; tom.style.marginTop = '12px'; tom.textContent = 'Inga enheter matchar sökningen.'; rot.appendChild(tom); }
+    if (!sok) forra = nu; else Object.keys(nu).forEach(function (k) { forra[k] = nu[k]; });
+  }
+
+  var timer = null;
+  async function lasEnheter() {
+    clearTimeout(timer);
+    if (document.hidden) { timer = setTimeout(lasEnheter, INTERVALL); return; }
+    var t0 = Date.now();
+    try {
+      senast = await homey('/devices/device/');
+      ritaEnheter();
+      $('uppd').textContent = 'Läst ' + new Date().toLocaleTimeString('sv-SE') + ' på ' + (Date.now() - t0) + ' ms · ny läsning var ' + (INTERVALL / 1000) + ':e sekund';
+      steg('data', 'ok', antal(senast) + ' enheter, ändrade värden blinkar till');
+    } catch (e) {
+      $('uppd').textContent = 'Senaste läsningen misslyckades: ' + e.message;
+      steg('data', 'nej', e.message);
+    }
+    timer = setTimeout(lasEnheter, INTERVALL);
+  }
+
+  /* ---------- förlopp ---------- */
+  function visaUppgifter(fel) {
+    clearTimeout(timer);
+    ['stegkort', 'rattkort', 'enhetskort'].forEach(function (id) { $(id).hidden = true; });
+    $('uppgifter').hidden = false;
+    var k = LS.las('klient') || {};
+    var q = new URLSearchParams(location.search);
+    $('f-id').value = k.id || q.get('klient') || '';
+    $('f-hem').value = '';
+    $('f-adress').textContent = ADRESS;
+    $('f-fel').hidden = !fel; $('f-fel').textContent = fel || '';
+  }
+
+  async function start() {
+    clearTimeout(timer);
+    lage = {}; H.bas = ''; H.token = '';
+    $('uppgifter').hidden = true; $('stegkort').hidden = false;
+    $('rattkort').hidden = true; $('enhetskort').hidden = true; $('k-logga').hidden = true;
+    ritaSteg();
+
+    if (!LS.las('klient')) return visaUppgifter();
+    steg('klient', 'ok', 'sparade i den här webbläsaren');
+
+    /* tillbaka från inloggningen med en kod i adressen */
+    var q = new URLSearchParams(location.search);
+    var kod = q.get('code'), state = q.get('state'), avbrott = q.get('error');
+    if (kod || avbrott) {
+      history.replaceState(null, '', ADRESS);
+      var vantat = LS.las('state'); LS.bort('state');
+      if (avbrott) { steg('inlogg', 'nej', 'inloggningen avbröts (' + kort(avbrott) + ')'); $('k-logga').hidden = false; return; }
+      if (!vantat || vantat !== state) { steg('inlogg', 'nej', 'svaret hör inte till den här inloggningen, försök igen'); $('k-logga').hidden = false; return; }
+      steg('inlogg', 'pa', 'byter koden mot en inloggning');
+      try { await tokenAnrop({ grant_type: 'authorization_code', code: kod }); }
+      catch (e) {
+        if (e.kod === 'klient') { LS.bort('inlogg'); return visaUppgifter('Homey godkände inte Client ID eller Client Secret (' + e.message + ').'); }
+        steg('inlogg', 'nej', e.message); $('k-logga').hidden = false; return;
+      }
+    }
+    if (!LS.las('inlogg')) { steg('inlogg', 'nej', 'inte inloggad än'); $('k-logga').hidden = false; return; }
+
+    steg('inlogg', 'pa');
+    var jag;
+    try { jag = await hamtaKonto(); }
+    catch (e) {
+      if (e.kod === 'klient') { return visaUppgifter('Homey godkände inte Client ID eller Client Secret (' + e.message + ').'); }
+      if (e.kod === 'inlogg') { LS.bort('inlogg'); steg('inlogg', 'nej', 'inloggningen gäller inte längre (' + e.message + ')'); $('k-logga').hidden = false; return; }
+      steg('inlogg', 'nej', e.message); return;
+    }
+    var namn = ((jag.firstname || '') + ' ' + (jag.lastname || '')).trim();
+    steg('inlogg', 'ok', namn ? 'inloggad som ' + namn : 'inloggad');
+
+    steg('homey', 'pa');
+    var flera;
+    try { flera = await hittaHomey(jag); }
+    catch (e) { steg('homey', 'nej', e.message); return; }
+    steg('homey', 'ok', H.namn + (H.version ? ', version ' + H.version : '') + ', nås ' + H.vag + (flera > 1 ? ' (första av ' + flera + ')' : ''));
+
+    steg('session', 'pa');
+    var sparad = LS.las('session');
+    if (sparad && sparad.id === H.id) H.token = sparad.token;
+    var jagHomey;
+    try { jagHomey = await homey('/sessions/session/me'); }
+    catch (e) { steg('session', 'nej', e.message); return; }
+    var scopes = (jagHomey && (jagHomey.intersectedScopes || jagHomey.scopes)) || [];
+    steg('session', 'ok');
+
+    /* vad får sidan läsa? prova varje område */
+    steg('data', 'pa');
+    $('ratt').textContent = '';
+    $('scopes').textContent = scopes.length ? scopes.join(', ') : 'inga uppgifter';
+    $('rattkort').hidden = false;
+    var svaren = await Promise.all(OMRADEN.map(function (o) {
+      return homey(o[1]).then(function (j) { return { ok: true, j: j }; }, function (e) { return { ok: false, e: e }; });
+    }));
+    OMRADEN.forEach(function (o, i) {
+      var s = svaren[i];
+      var mer = s.ok ? (o[1] === '/energy/live' ? 'går att läsa' : antal(s.j) + ' st') : (s.e.kod === 'ratt' ? 'saknar rättighet' : s.e.message);
+      rattRad('Läsa: ' + o[0].toLowerCase(), s.ok, mer);
+    });
+    [['Styra enheter', 'homey.device.control'], ['Starta flöden', 'homey.flow.start']].forEach(function (x) {
+      var har = harScope(scopes, x[1]);
+      rattRad(x[0], har, har ? 'har rättighet, inte provat' : 'saknar rättighet');
+    });
+
+    if (svaren[1].ok) zoner = svaren[1].j || {};
+    if (!svaren[0].ok) { steg('data', 'nej', 'enheterna gick inte att läsa: ' + svaren[0].e.message); return; }
+    senast = svaren[0].j; forra = {};
+    $('enhetskort').hidden = false;
+    ritaEnheter();
+    $('uppd').textContent = 'Läst ' + new Date().toLocaleTimeString('sv-SE');
+    steg('data', 'ok', antal(senast) + ' enheter, ändrade värden blinkar till');
+    timer = setTimeout(lasEnheter, INTERVALL);
+  }
+
+  /* ---------- knappar ---------- */
+  $('k-spara').addEventListener('click', function () {
+    var id = $('f-id').value.trim(), hem = $('f-hem').value.trim();
+    if (!/^[0-9a-f]{24}$/i.test(id)) { $('f-fel').hidden = false; $('f-fel').textContent = 'Client ID ska vara 24 tecken (siffror och a till f).'; return; }
+    if (hem.length < 16) { $('f-fel').hidden = false; $('f-fel').textContent = 'Klistra in Client Secret från klienten.'; return; }
+    LS.spara('klient', { id: id, hemlighet: hem });
+    LS.bort('inlogg'); LS.bort('session');
+    loggaIn();
+  });
+  $('k-logga').addEventListener('click', loggaIn);
+  $('k-om').addEventListener('click', start);
+  $('k-ut').addEventListener('click', function () { LS.bort('inlogg'); LS.bort('session'); LS.bort('state'); start(); });
+  $('k-glom').addEventListener('click', function () { LS.bort('klient'); LS.bort('inlogg'); LS.bort('session'); LS.bort('state'); visaUppgifter(); });
+  $('sok').addEventListener('input', ritaEnheter);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && senast && !$('enhetskort').hidden) lasEnheter(); });
+
+  if (window.top !== window.self) { $('ram').hidden = false; return; }
+  start();
+})();
+</script>
+</body>
+</html>
