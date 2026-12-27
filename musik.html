@@ -127,7 +127,7 @@ var PANEL = (function(){
       '.pk-falt select option{color:#111}' +
       '.pk-falt input[type=checkbox]{width:22px;height:22px;flex:0 0 auto}' +
       '.pk-falt label.bred{grid-column:1/-1;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:3px}.pk-falt label.bred span{flex:0 0 auto}.pk-falt label.bred input{width:auto;box-sizing:border-box}' +
-      '.pk-not{color:var(--muted,#a3a9b1);font-size:12px;margin-top:8px;-webkit-user-select:text;user-select:text;word-break:break-all}';
+      '.pk-not{color:var(--muted,#a3a9b1);font-size:12px;margin-top:8px;-webkit-user-select:text;user-select:text;word-break:break-all}.pk-kallor{margin-top:6px;word-break:normal}.pk-not a{color:inherit}';
     document.head.appendChild(css);
 
     var knapp = document.createElement('button');
@@ -150,6 +150,7 @@ var PANEL = (function(){
         h += '<label class="' + (f.bred ? 'bred' : '') + '" for="' + id + '"><span>' + esc(f.n) + (f.hj ? '<small>' + esc(f.hj) + '</small>' : '') + '</span>' + inp + '</label>';
       });
       h += '</div><div class="pk-not" id="pknot">' + (kanSpara ? 'Sparas på den här skärmen och gäller före adressen. Återställ tar bort det som är sparat här.' : '') + '</div>';
+      if (PANEL.kallor) h += '<div class="pk-not pk-kallor">Källor: ' + PANEL.kallor + '</div>';   // sidans källor visas här i stället för i själva rutan
       ruta.innerHTML = h;
     }
     function las(){                          // bara det som skiljer sig från adressen sparas, så att adressen fortsätter gälla för resten
